@@ -1,0 +1,81 @@
+# Understudy — one always-on service on your cloud box.
+#
+# Security note: every published port is bound to 127.0.0.1 (loopback) ONLY.
+# Nothing is exposed to the internet. Reach the dashboard and the noVNC login
+# viewer through an SSH tunnel:
+#     ssh -L 8765:127.0.0.1:8765 -L 6080:127.0.0.1:6080  you@your-box
+services:
+  understudy:
+    build: .
+    image: understudy:latest
+    container_name: understudy
+    restart: unless-stopped
+    # .env is OPTIONAL. It's a convenience seed for the tokens / safety mode; the
+    # container boots fine without it and you configure everything in the dashboard
+    # (Settings), which overrides any .env value anyway. required:false keeps
+    # `docker compose up` from failing when there's no .env file.
+    env_file:
+      - path: .env
+        required: false
+    environment:
+      # Paths inside the container map to the mounted volumes below.
+      UNDERSTUDY_DATA_DIR: /app/data
+      UNDERSTUDY_LOGS_DIR: /app/logs
+      UNDERSTUDY_PROFILE_DIR: /app/data/browser-profile
+      # Run lock on a container-local path (flock is unreliable on bind mounts).
+      UNDERSTUDY_RUN_LOCK: /tmp/understudy-run.lock
+      # Defense-in-depth: run the (untrusted-web-browsing) task agent as non-root pwuser
+      # so a prompt-injected agent can't read the vault key or DB. The entrypoint locks
+      # those to root at boot. See docs/SECURITY-agent-isolation.md.
+      UNDERSTUDY_AGENT_UID: "1000"
+      UNDERSTUDY_AGENT_GID: "1000"
+      # Cookie sealing (phase 2a): run the browser as a separate uid (1001) so the agent
+      # (1000) drives it but can't read the profile's cookie files. See docs/DESIGN-phase2-sandbox.md.
+      UNDERSTUDY_BROWSER_UID: "1001"
+      UNDERSTUDY_BROWSER_GID: "1001"
+      WEB_HOST: 0.0.0.0          # inside the container; compose binds it to loopback
+      WEB_PORT: "8765"
+      # Phase 2b compute sandbox: the app reaches the air-gapped `compute` sidecar over the
+      # internal (no-egress) network to run document code. See docs/DESIGN-phase2-sandbox.md.
+      COMPUTE_URL: "http://compute:8901"
+      COMPUTE_TOKEN: "${COMPUTE_TOKEN:-}"
+    volumes:
+      - ./data:/app/data         # SQLite DB (single source of truth) + browser profile (your logins)
+      - ./logs:/app/logs         # rotating logs
+      - ./scripts:/app/scripts:ro         # entrypoint + login helper; edit on host, no rebuild
+      - agent_workspace:/app/agent-work   # per-run agent scratch — SHARED with the compute sidecar
+    networks:
+      - default            # internet (Claude API, the web, MCP servers)
+      - compute_internal   # reach the air-gapped compute sidecar
+    ports:
+      - "127.0.0.1:8765:8765"    # dashboard — localhost only
+      - "127.0.0.1:6080:6080"    # noVNC login viewer — localhost only
+    # Chromium needs a bit of shared memory to be stable.
+    shm_size: "1gb"
+
+  # Air-gapped document/compute sandbox (phase 2b). On the internal network ONLY — no
+  # internet route (verified) — and mounts ONLY the shared workspace (never data/, so no
+  # vault key / DB / cookies). Runs code the agent submits (python-docx / openpyxl / Pillow)
+  # to produce and format-preservingly edit documents, unable to phone home.
+  compute:
+    image: understudy:latest
+    container_name: understudy-compute
+    restart: unless-stopped
+    command: ["compute"]
+    user: "1000:1000"          # non-root
+    environment:
+      COMPUTE_WORKSPACE: /app/agent-work
+      COMPUTE_TOKEN: "${COMPUTE_TOKEN:-}"
+    volumes:
+      - agent_workspace:/app/agent-work
+    networks:
+      - compute_internal       # internal only → no internet egress
+    # never publishes a port; only the app (on compute_internal) can reach it.
+
+networks:
+  default:
+  compute_internal:
+    internal: true             # no gateway to the outside world
+
+volumes:
+  agent_workspace:

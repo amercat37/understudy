@@ -1,0 +1,76 @@
+# Testing & QA
+
+What's verified, and how to re-run the live checks. Automated unit tests are hermetic
+(`./run-test.sh`); live checks run in the container against a real agent/browser.
+
+## Automated suite
+```
+./run-test.sh            # full hermetic suite, green
+```
+Covers: safety gate + capabilities (read/web_interact/documents/write), agent argv +
+privilege-drop plumbing + workspace staging/collection, MCP runtime (incl. compute + gating),
+vault (incl. the first-boot key-race regression), runner/ledger/email/slack/web routes, parser
+tolerance, and hardening rounds.
+
+## Security & isolation (verified live, in-container)
+- Agent (pwuser) **cannot** read `data/.secret.key` / `understudy.db` / `backups/`; app (root) can.
+- Compute sandbox: **no internet egress**, **no `data/` access**.
+- Read task cannot write files (`--disallowedTools`); two-lock write gate enforced.
+- Global **read-only refuses** a write task ("Refusing to run"); nothing acted.
+
+## Capabilities (verified live)
+- **web read** — T5 (eBay/Nextdoor inboxes, memory-vault MCP, assets, secret binding).
+- **web_interact** — A (Amazon/Best Buy prices, clicks through interstitials), D (campsite dates).
+- **documents sandbox** — a bound `.docx` tailored in place with **formatting preserved**; an
+  `.xlsx` generated from scratch. Air-gapped; output saved as a binary deliverable.
+- **web_write** — full plan→approve→execute against the local **dummy shop** (below): the plan
+  pass proposes but does NOT act; only the approved execute pass clicks "Buy Now".
+
+### Re-running the web_write test safely (no real transaction)
+```
+docker exec -d understudy python3 /app/scripts/dummy_shop.py     # fake storefront on :8899
+# create a write task (mode=WRITE, caps web+web_write) pointed at http://127.0.0.1:8899/
+# run it (plan) -> approve the pending action -> run approved (execute)
+docker exec understudy curl -s http://127.0.0.1:8899/log         # shows BUY / POST that happened
+```
+`scripts/dummy_shop.py` serves a "Buy Now" + "Post message" page and logs every action, so you
+can exercise the write path with zero real-world effect.
+
+## Notifications & email (verified live)
+- **Slack**: bot posts to the channel; interactive **Accept/Decline** buttons for prompt
+  proposals apply/decline correctly (idempotent on double-click). Write-task approvals also run
+  from Slack: **Approve/Decline** on the proposed actions, then a **Run approved** button executes
+  the batch — the same confirm-before-irreversible two-step as the dashboard, phone-reachable
+  (proven end-to-end: approve → run → an app-mediated email actually sent).
+- **Email**: plus-addressing routes to `owner+tag` (hostile `@` tags sanitized — can't escape to a
+  third party); **third-party allowlist** allows listed recipients and refuses others; the **Send
+  Private Emails** connector delivers to the owner (real send confirmed via SMTP).
+
+## Data & self-management (verified live)
+- **Secrets** CRUD + decrypt round-trip; status never leaks the value.
+- **Assets** CRUD; binary uploads staged into the document sandbox.
+- **MCP** read vs read/write gating across all four task/server/pass combinations; OAuth
+  connect flows verified live — `m2m` (Authentik service token), interactive `oauth2` (Authentik
+  user app, refresh token minted + reused), and `oauth_dcr` (discovery + dynamic registration,
+  incl. a token-gated registration endpoint).
+- **tracked_fields** → `observation_history` journal accumulates per-run values.
+- **Self-improvement**: proposals accept (new `author='self'` prompt version) / decline (unchanged).
+- **Chat about a task**: answers from the task's real live state; history persisted.
+
+## Deployment / resilience (verified live)
+- Clean redeploy (down→build→up) and `restart`: both containers healthy, **data persists**, DB
+  integrity ok, backup-on-start fires.
+- Dev = prod parity is on Linux (bind-mount permissions enforce, unlike macOS).
+
+## Cookie sealing (phase 2a — DONE, verified live)
+Browser runs as a separate uid (1001) from the agent (1000); profile is 0700 to the browser, so
+the agent drives it but can't read the cookie files. Behind `UNDERSTUDY_BROWSER_UID` (0 = off).
+- Agent (1000) **cannot** read the profile; browser (1001) owns it; app (root) can.
+- Agent process = uid 1000, Playwright browser = uid 1001 (verified mid-run).
+- T5 (eBay+Nextdoor login + inbox), A (web_interact), verify_login all work through the sealed
+  browser; per-run browser server stops after each run (no lingering / no login conflict).
+- OFF path (`browser_uid=0`) is `nullcontext` — the historical stdio browser, unchanged.
+
+## Deferred (documented decisions)
+- **T1** (flagship multi-account marketplace + messaging) — run last, most login-wall churn.
+- **B** (Mealie MCP) — requires the owner's Mealie server.

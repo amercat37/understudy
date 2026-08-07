@@ -1,0 +1,28 @@
+{% extends "base.html" %}
+{% block title %}run {{ run.run_id }} — Understudy{% endblock %}
+{% set live = run.status.value in ('pending', 'running') %}
+{% block head %}{% if live %}<meta http-equiv="refresh" content="3">{% endif %}{% endblock %}
+{% block body %}
+  <p><a class="link" href="{{ url_for('index') }}">← tasks</a>
+     {% if task %}· <a class="link" href="{{ url_for('task_detail', name=task.name) }}">{{ task.name }}</a>{% endif %}</p>
+  <h2>Run {{ run.run_id }}</h2>
+  {% if live %}<div class="banner">This run is {{ run.status.value }} — the page refreshes every few seconds until it finishes.</div>{% endif %}
+  {% set cls = {'ok':'ok','no_change':'','running':'run','pending':'run','blocked':'crit','error':'crit','needs_login':'warn','could_not_check':'warn'} %}
+  <div class="card" style="padding:16px">
+    <dl class="kv">
+      <dt>status</dt><dd><span class="chip {{ cls.get(run.status.value,'') }}">{{ run.status.value }}</span></dd>
+      <dt>started</dt><dd class="mono">{{ run.started_at }}</dd>
+      <dt>finished</dt><dd class="mono">{{ run.finished_at or '—' }}</dd>
+      <dt>duration</dt><dd>{{ run.duration_s }}s</dd>
+      <dt>new findings</dt><dd>{{ run.new_findings }}</dd>
+      {# cost is only meaningful on the metered API; the Max subscription reports $0 #}
+      {% if run.cost_usd %}<dt>cost</dt><dd>${{ '%.4f'|format(run.cost_usd) }}</dd>{% endif %}
+    </dl>
+    {% if run.summary %}<p style="margin-top:14px"><strong>Summary:</strong> {{ run.summary }}</p>{% endif %}
+    {% if run.error %}<p style="margin-top:8px"><strong>Error:</strong> <span class="chip crit">error</span> {{ run.error }}</p>{% endif %}
+  </div>
+
+  <h2>Transcript / log</h2>
+  <p class="muted" style="font-size:13px">This is the full agent output for the run — copy it and paste it to debug.</p>
+  <pre class="log">{{ run.detail or '(no transcript captured)' }}</pre>
+{% endblock %}

@@ -1,0 +1,16 @@
+{% extends "base.html" %}
+{% block title %}Set up — Understudy{% endblock %}
+{% block body %}
+  <div class="card" style="padding:22px; max-width:460px; margin:40px auto;">
+    <h2 style="margin-top:0">Welcome — set a password</h2>
+    <p class="hint">This is the first time Understudy has started. Choose a password to
+      protect the dashboard. It's stored only as a hash, never in the clear.</p>
+    <form method="post" action="{{ url_for('setup') }}">{{ csrf_input() }}
+      <label for="password">New password (8+ characters)</label>
+      <input id="password" type="password" name="password" autofocus autocomplete="new-password">
+      <label for="confirm">Confirm password</label>
+      <input id="confirm" type="password" name="confirm" autocomplete="new-password">
+      <div style="margin-top:16px"><button class="btn primary" type="submit">Set password &amp; continue</button></div>
+    </form>
+  </div>
+{% endblock %}

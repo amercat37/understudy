@@ -1,0 +1,149 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>{% block title %}Understudy{% endblock %}</title>
+  {% block head %}{% endblock %}
+  <style>
+    :root {
+      --bg:#f6f6f3; --card:#ffffff; --panel:#efefea; --ink:#1b1d23; --muted:#6b7280;
+      --line:#e1e1db; --accent:#a9762a; --accent-ink:#8a5f1e; --glow:#e0a94e;
+      --ok:#2f8a61; --warn:#b67a1c; --crit:#b8463a; --chip:#efeee9;
+      --shadow:0 1px 2px rgba(30,25,10,.05), 0 4px 16px rgba(30,25,10,.05);
+      --mono:"SF Mono","JetBrains Mono",ui-monospace,Menlo,Consolas,monospace;
+    }
+    @media (prefers-color-scheme: dark) {
+      :root {
+        --bg:#0f1218; --card:#171b23; --panel:#1e232d; --ink:#e8e9ed; --muted:#767c89;
+        --line:#282d38; --accent:#e0a94e; --accent-ink:#eab86a; --glow:#f2c271;
+        --ok:#54b384; --warn:#e0a64a; --crit:#e27061; --chip:#20242e;
+        --shadow:0 1px 2px rgba(0,0,0,.3), 0 6px 20px rgba(0,0,0,.25);
+      }
+    }
+    * { box-sizing:border-box; }
+    /* keep anchor-jump targets clear of the sticky header */
+    [id] { scroll-margin-top: 68px; }
+    body { margin:0; background:var(--bg); color:var(--ink);
+      font:15px/1.55 system-ui,-apple-system,"Segoe UI",Roboto,Helvetica,Arial,sans-serif; }
+    header { display:flex; align-items:center; gap:16px; padding:14px 22px;
+      background:var(--card); border-bottom:1px solid var(--line); position:sticky; top:0; z-index:10; }
+    .brand { font-weight:700; font-size:17px; letter-spacing:-.2px; display:flex; align-items:center; gap:10px; }
+    .lamp { width:9px; height:9px; border-radius:50%; background:var(--glow); flex:none;
+      box-shadow:0 0 0 1px var(--glow), 0 0 10px 2px var(--glow); }
+    .brand small { color:var(--muted); font-weight:500; font-family:var(--mono); font-size:12px; }
+    header nav { margin-left:auto; display:flex; gap:6px; align-items:center; }
+    header nav a { text-decoration:none; color:var(--muted); padding:7px 13px; border-radius:8px;
+      font-weight:600; font-size:14px; }
+    header nav a:hover { background:var(--chip); color:var(--ink); }
+    header nav a.active { background:var(--accent); color:#fff; }
+    .modepill { font-family:var(--mono); font-size:11px; letter-spacing:.08em; text-transform:uppercase;
+      padding:4px 9px; border-radius:20px; }
+    .modepill.ro { color:var(--ok); background:color-mix(in srgb,var(--ok) 16%,transparent); }
+    .modepill.rw { color:var(--crit); background:color-mix(in srgb,var(--crit) 16%,transparent); }
+    main { max-width:900px; margin:0 auto; padding:22px; }
+    h2 { font-size:13px; text-transform:uppercase; letter-spacing:.6px; color:var(--accent-ink);
+      font-family:var(--mono); margin:26px 0 12px; }
+    .card { background:var(--card); border:1px solid var(--line); border-radius:12px; box-shadow:var(--shadow); overflow:hidden; }
+    .row { display:flex; flex-wrap:wrap; align-items:center; gap:12px; padding:12px 16px; border-bottom:1px solid var(--line); }
+    .row .url { flex:1 1 auto; min-width:0; overflow:hidden; text-overflow:ellipsis; white-space:nowrap; }
+    .row .actions { display:flex; flex-wrap:wrap; align-items:center; gap:12px; flex-basis:100%; }
+    .row:last-child { border-bottom:0; }
+    .row .name { font-weight:600; }
+    .row .spacer { margin-left:auto; }
+    .muted { color:var(--muted); }
+    .mono { font-family:var(--mono); font-size:13px; }
+    .empty { padding:22px 16px; color:var(--muted); text-align:center; }
+    a.link { color:var(--accent-ink); text-decoration:none; font-weight:600; }
+    a.link:hover { text-decoration:underline; }
+    .chip { display:inline-block; padding:2px 9px; border-radius:999px; font-size:12px; font-weight:700;
+      background:var(--chip); color:var(--muted); font-family:var(--mono); }
+    .chip.ok { background:color-mix(in srgb,var(--ok) 16%,transparent); color:var(--ok); }
+    .chip.warn { background:color-mix(in srgb,var(--warn) 18%,transparent); color:var(--warn); }
+    .chip.crit { background:color-mix(in srgb,var(--crit) 16%,transparent); color:var(--crit); }
+    .chip.run { background:color-mix(in srgb,var(--accent) 18%,transparent); color:var(--accent-ink); }
+    .btn { border:1px solid var(--line); background:var(--card); color:var(--ink); padding:6px 12px;
+      border-radius:8px; font-size:13px; font-weight:600; cursor:pointer; }
+    .btn:hover { border-color:var(--accent); }
+    .btn.primary { background:var(--accent); color:#fff; border-color:var(--accent); }
+    pre.log { background:var(--panel); border:1px solid var(--line); border-radius:8px; padding:14px;
+      overflow-x:auto; font-family:var(--mono); font-size:12.5px; line-height:1.5; white-space:pre-wrap; word-break:break-word; }
+    .kv { display:grid; grid-template-columns:auto 1fr; gap:4px 16px; font-size:14px; }
+    .kv dt { color:var(--muted); font-family:var(--mono); font-size:12px; }
+    .banner { padding:10px 16px; border-radius:10px; font-size:13px; margin-bottom:16px;
+      background:color-mix(in srgb,var(--accent) 12%,transparent); color:var(--accent-ink);
+      border:1px solid color-mix(in srgb,var(--accent) 30%,transparent); }
+    .flash { padding:10px 16px; border-radius:10px; font-size:13.5px; margin-bottom:10px; border:1px solid var(--line); }
+    .flash.ok { background:color-mix(in srgb,var(--ok) 12%,transparent); color:var(--ok); border-color:color-mix(in srgb,var(--ok) 30%,transparent); }
+    .flash.warn { background:color-mix(in srgb,var(--warn) 14%,transparent); color:var(--warn); border-color:color-mix(in srgb,var(--warn) 34%,transparent); }
+    .flash.error { background:color-mix(in srgb,var(--crit) 12%,transparent); color:var(--crit); border-color:color-mix(in srgb,var(--crit) 30%,transparent); }
+    /* Flash messages render as a fixed toast (top-right) so a confirmation stays
+       visible even after a save reloads the page and jumps you back to a section. */
+    .toast-wrap { position:fixed; top:60px; right:16px; z-index:1000; display:flex;
+      flex-direction:column; gap:8px; width:min(360px,92vw); pointer-events:none; }
+    .toast-wrap .flash { margin:0; pointer-events:auto; cursor:pointer; background:var(--card);
+      box-shadow:var(--shadow); border-left-width:4px; animation:toastin .16s ease-out; }
+    .toast-wrap .flash::after { content:"×"; float:right; margin-left:12px; opacity:.5; font-weight:700; }
+    .toast-wrap .flash.fade { opacity:0; transition:opacity .4s ease; }
+    @keyframes toastin { from { opacity:0; transform:translateY(-6px); } to { opacity:1; transform:none; } }
+    /* Collapsible "＋ Add …" affordance — list stays the star; the form opens on demand. */
+    details.addbox { margin:6px 0 22px; }
+    details.addbox > summary { display:inline-flex; align-items:center; gap:7px; cursor:pointer;
+      list-style:none; font-weight:600; font-size:14px; color:var(--accent-ink); padding:8px 15px;
+      border:1px solid var(--line); border-radius:9px; background:var(--card); user-select:none; }
+    details.addbox > summary::-webkit-details-marker { display:none; }
+    details.addbox > summary::before { content:"＋"; font-weight:700; font-size:15px; line-height:1; }
+    details.addbox[open] > summary::before { content:"–"; }
+    details.addbox > summary:hover { border-color:var(--accent); color:var(--accent); }
+    details.addbox > .card { margin-top:12px; }
+    label { display:block; font-size:12px; font-family:var(--mono); color:var(--muted); text-transform:uppercase; letter-spacing:.05em; margin:14px 0 5px; }
+    input[type=text], input[type=password], input[type=url], textarea, select {
+      width:100%; padding:9px 11px; border:1px solid var(--line); border-radius:8px; background:var(--bg);
+      color:var(--ink); font:14px/1.5 system-ui,sans-serif; }
+    textarea { font-family:var(--mono); font-size:13px; min-height:120px; resize:vertical; }
+    input:focus, textarea:focus, select:focus { outline:2px solid color-mix(in srgb,var(--accent) 45%,transparent); border-color:var(--accent); }
+    .btn.danger { color:var(--crit); border-color:color-mix(in srgb,var(--crit) 40%,transparent); }
+    .btn.danger:hover { background:color-mix(in srgb,var(--crit) 12%,transparent); border-color:var(--crit); }
+    .actions { display:flex; gap:8px; align-items:center; flex-wrap:wrap; }
+    form.inline { display:inline; }
+    .hint { color:var(--muted); font-size:12.5px; margin-top:4px; }
+  </style>
+</head>
+<body>
+  <header>
+    <span class="brand"><span class="lamp"></span>Understudy <small>ghost light · always on</small></span>
+    <nav>
+      {% if authed %}
+      <a href="{{ url_for('index') }}" class="{{ 'active' if active=='home' }}">Tasks</a>
+      <a href="{{ url_for('assets_page') }}" class="{{ 'active' if active=='assets' }}">Assets</a>
+      <a href="{{ url_for('mcp_page') }}" class="{{ 'active' if active=='mcp' }}">MCP</a>
+      <a href="{{ url_for('secrets_page') }}" class="{{ 'active' if active=='secrets' }}">Secrets</a>
+      <a href="{{ url_for('sessions_page') }}" class="{{ 'active' if active=='sessions' }}">Sessions</a>
+      <a href="{{ url_for('settings_page') }}" class="{{ 'active' if active=='settings' }}">Settings</a>
+      <span class="modepill {{ 'ro' if read_only else 'rw' }}">{{ 'read only' if read_only else 'read/write' }}</span>
+      <form class="inline" method="post" action="{{ url_for('logout') }}">{{ csrf_input() }}
+        <button class="btn" type="submit">Log out</button>
+      </form>
+      {% endif %}
+    </nav>
+  </header>
+  {% with messages = get_flashed_messages(with_categories=true) %}
+    {% if messages %}
+    <div class="toast-wrap">
+      {% for cat, msg in messages %}
+        <div class="flash {{ cat }}" onclick="this.remove()" title="Dismiss">{{ msg }}</div>
+      {% endfor %}
+    </div>
+    {% endif %}
+  {% endwith %}
+  <main>
+    {% block body %}{% endblock %}
+  </main>
+  <script>
+    // Auto-dismiss success toasts after a few seconds; leave warn/error until clicked.
+    document.querySelectorAll('.toast-wrap .flash.ok').forEach(function (t) {
+      setTimeout(function () { t.classList.add('fade'); setTimeout(function () { t.remove(); }, 400); }, 3500);
+    });
+  </script>
+</body>
+</html>

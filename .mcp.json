@@ -1,0 +1,18 @@
+{
+  "//": "Playwright MCP gives Claude Code a real Chromium as read-oriented tools.",
+  "//profile": "A persistent user-data-dir keeps your logins across runs and shares the profile you seed interactively via noVNC. The MCP server name MUST stay 'playwright' so it matches the allowlist prefix mcp__playwright__ in safety.py.",
+  "//browser": "scripts/entrypoint.sh injects --executable-path at startup, pointing at the Chromium this image ships (/ms-playwright/chromium-*/chrome-linux/chrome). Without it @playwright/mcp defaults to the 'chrome' channel (Google Chrome), which isn't installed, so no run could launch a browser.",
+  "mcpServers": {
+    "playwright": {
+      "command": "npx",
+      "args": [
+        "-y",
+        "@playwright/mcp@latest",
+        "--user-data-dir",
+        "/app/data/browser-profile",
+        "--viewport-size",
+        "1280,900"
+      ]
+    }
+  }
+}

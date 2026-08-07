@@ -1,0 +1,162 @@
+{% extends "base.html" %}
+{% block title %}MCP servers — Understudy{% endblock %}
+{% block body %}
+  <h2>MCP servers</h2>
+  <p class="hint">Remote tool servers the agent can use (Memory Vault, Mealie, …). Each has a
+    <strong>read/write toggle you choose</strong>: a <span class="mono">read</span> server's tools
+    are available to any bound task; a <span class="mono">write</span> server's tools are gated
+    (only in read/write mode + a write task). Default is <span class="mono">write</span> — the safe
+    choice. Bind a server to a task on that task's page.</p>
+  <div class="card">
+    {% for s in servers %}
+      <div class="row">
+        <span class="name">{{ s.name }}</span>
+        <span class="chip {{ 'crit' if s.mode=='write' else 'ok' }}">{{ s.mode }}</span>
+        <span class="chip">{{ s.auth_kind }}</span>
+        {% if not s.enabled %}<span class="chip">disabled</span>{% endif %}
+        {% if s.tools %}<span class="chip">{{ s.tools|length }} tools</span>{% endif %}
+        {% if s.auth_kind in ('oauth2', 'oauth_dcr') and connected_set.get(s.name) %}<span class="chip ok">connected</span>{% endif %}
+        <span class="mono muted url">{{ s.url }}</span>
+        <div class="actions">
+          {% if s.auth_kind in ('oauth2', 'oauth_dcr') %}
+            <a class="btn" href="{{ url_for('connect_mcp', name=s.name) }}">{{ 'Reconnect' if connected_set.get(s.name) else 'Connect' }}</a>
+          {% endif %}
+          <button class="btn" type="button" onclick='testMcp({{ s.name|tojson }}, this)'>Test</button>
+          <button class="btn" type="button" onclick='editMcp({{ {"name":s.name,"url":s.url,"mode":s.mode,"auth_kind":s.auth_kind,"enabled":s.enabled,"auth":s.auth,"has_secret":secret_set.get(s.name, False)}|tojson }})'>Edit</button>
+          <form class="inline" method="post" action="{{ url_for('delete_mcp', name=s.name) }}"
+                onsubmit="return confirm('Delete MCP server {{ s.name }}?');">{{ csrf_input() }}
+            <button class="btn danger">Delete</button>
+          </form>
+        </div>
+      </div>
+      <div id="test-{{ s.name }}" class="hint" style="padding:0 16px 8px"></div>
+    {% else %}
+      <div class="empty">No MCP servers yet. Add one below.</div>
+    {% endfor %}
+  </div>
+
+  <details class="addbox" id="editor">
+    <summary>Add / edit a server</summary>
+  <div class="card" style="padding:20px">
+    <form method="post" action="{{ url_for('save_mcp') }}">{{ csrf_input() }}
+      <label for="name">Name</label>
+      <input id="name" type="text" name="name" placeholder="memory-vault">
+      <p class="hint">Becomes the tool namespace (<span class="mono">mcp__&lt;name&gt;__…</span>). Can't be changed after creation without recreating.</p>
+
+      <label for="url">URL</label>
+      <input id="url" type="url" name="url" placeholder="https://memory-vault-mcp-server.example.org/mcp">
+
+      <label for="mode">Read/write (your call)</label>
+      <select id="mode" name="mode">
+        <option value="write">write — gated (safe default; assume it can change things)</option>
+        <option value="read">read — tools always available to bound tasks (writes considered harmless)</option>
+      </select>
+
+      <label style="text-transform:none;font-family:inherit;font-size:14px;color:var(--ink);display:flex;align-items:center;gap:8px;">
+        <input id="enabled" type="checkbox" name="enabled" value="on" checked style="width:auto"> Enabled
+      </label>
+
+      <label for="auth_kind">Authentication</label>
+      <select id="auth_kind" name="auth_kind" onchange="showAuth(this.value)">
+        <option value="none">none</option>
+        <option value="bearer">bearer — a static token</option>
+        <option value="m2m">m2m — OAuth client-credentials (mint a token per run)</option>
+        <option value="oauth2">oauth2 — interactive sign-in, manual client (Google Calendar, …)</option>
+        <option value="oauth_dcr">oauth (auto) — MCP-spec, no client setup (Jira, Notion, …)</option>
+      </select>
+
+      <div class="authfields" data-kind="oauth_dcr" style="display:none">
+        <p class="hint">Just enter the server <strong>URL</strong> above and Save, then click <strong>Connect</strong> on the
+          row. Understudy auto-discovers the sign-in endpoints and registers a client for you —
+          no developer-console setup. (Uses the redirect URI <span class="mono">{{ oauth_redirect_uri }}</span>.)</p>
+        <label for="registration_token">Registration token <span class="muted" style="text-transform:none">(optional — only if the server's registration endpoint requires one, RFC 7591 §3)</span></label>
+        <input id="registration_token" type="password" name="registration_token" autocomplete="off" placeholder="leave blank for open registration (Jira, Notion, …); stored encrypted">
+      </div>
+
+      <div class="authfields" data-kind="oauth2" style="display:none">
+        <label for="authorize_endpoint">Authorize URL <span class="muted" style="text-transform:none">(where the owner signs in)</span></label>
+        <input id="authorize_endpoint" type="url" name="authorize_endpoint" placeholder="https://accounts.google.com/o/oauth2/v2/auth">
+      </div>
+
+      <div class="authfields" data-kind="m2m oauth2" style="display:none">
+        <label for="token_endpoint">Token endpoint</label>
+        <input id="token_endpoint" type="url" name="token_endpoint" placeholder="https://oauth2.googleapis.com/token">
+        <label for="client_id">Client ID</label>
+        <input id="client_id" type="text" name="client_id" autocomplete="off">
+      </div>
+
+      <div class="authfields" data-kind="m2m oauth2 oauth_dcr" style="display:none">
+        <label for="scope">Scope <span class="muted" style="text-transform:none">(space-separated; optional for auto — leave blank to use the server's advertised scopes)</span></label>
+        <input id="scope" type="text" name="scope" placeholder="openid">
+      </div>
+
+      <div class="authfields" data-kind="m2m" style="display:none">
+        <label for="username">Service-account username <span class="muted" style="text-transform:none">(Authentik M2M)</span></label>
+        <input id="username" type="text" name="username" autocomplete="off" placeholder="understudy-mcp">
+      </div>
+
+      <div class="authfields" data-kind="oauth2" style="display:none">
+        <label for="authorize_params">Extra authorize params <span class="muted" style="text-transform:none">(provider-specific, optional)</span></label>
+        <input id="authorize_params" type="text" name="authorize_params" autocomplete="off" placeholder="access_type=offline&prompt=consent">
+        <p class="hint">Register this exact <strong>redirect URI</strong> in your OAuth app, then Save and click <strong>Connect</strong> on the server row:<br>
+          <span class="mono">{{ oauth_redirect_uri }}</span></p>
+      </div>
+
+      <div class="authfields" data-kind="m2m bearer oauth2" style="display:none">
+        <label for="secret">Secret <span class="muted" style="text-transform:none">(app-password for m2m, bearer token, or OAuth <strong>client secret</strong>)</span>
+          <span id="secret_status" class="chip">not set</span></label>
+        <input id="secret" type="password" name="secret" autocomplete="off" placeholder="stored encrypted in the vault; leave blank to keep existing">
+      </div>
+
+      <div style="margin-top:18px"><button class="btn primary" type="submit">Save server</button></div>
+    </form>
+  </div>
+  </details>
+
+  <script>
+    function showAuth(kind) {
+      document.querySelectorAll('.authfields').forEach(function (el) {
+        el.style.display = el.dataset.kind.split(' ').includes(kind) ? 'block' : 'none';
+      });
+    }
+    function editMcp(s) {
+      document.getElementById('name').value = s.name;
+      document.getElementById('url').value = s.url;
+      document.getElementById('mode').value = s.mode;
+      document.getElementById('auth_kind').value = s.auth_kind;
+      var a = s.auth || {};
+      document.getElementById('token_endpoint').value = a.token_endpoint || '';
+      document.getElementById('client_id').value = a.client_id || '';
+      document.getElementById('username').value = a.username || '';
+      document.getElementById('scope').value = a.scope || '';
+      document.getElementById('authorize_endpoint').value = a.authorize_endpoint || '';
+      document.getElementById('authorize_params').value = a.authorize_params || '';
+      document.getElementById('enabled').checked = (s.enabled !== false);
+      var ss = document.getElementById('secret_status');
+      if (s.has_secret) { ss.textContent = 'set in vault ✓'; ss.className = 'chip ok'; }
+      else { ss.textContent = 'not set'; ss.className = 'chip'; }
+      document.getElementById('secret').value = '';
+      showAuth(s.auth_kind);
+      var ed = document.getElementById('editor');
+      ed.open = true;
+      ed.scrollIntoView({behavior:'smooth'});
+    }
+    async function testMcp(name, btn) {
+      var out = document.getElementById('test-' + name);
+      var orig = btn.textContent;
+      btn.disabled = true; btn.textContent = 'Testing…';
+      out.style.color = '';
+      out.textContent = '⏳ Contacting server (auth + handshake, up to ~20s)…';
+      try {
+        var r = await fetch('/mcp/' + encodeURIComponent(name) + '/test', {
+          method: 'POST', headers: {'X-CSRF-Token': '{{ csrf_token }}'}
+        });
+        var d = await r.json();
+        out.style.color = d.ok ? 'var(--ok,#15803d)' : 'var(--error,#b91c1c)';
+        out.textContent = (d.ok ? '✓ ' : '✗ ') + d.message + (d.tools && d.tools.length ? ' — ' + d.tools.join(', ') : '');
+      } catch (e) { out.style.color = 'var(--error,#b91c1c)'; out.textContent = '✗ Request failed: ' + e; }
+      finally { btn.disabled = false; btn.textContent = orig; }
+    }
+    showAuth(document.getElementById('auth_kind').value);
+  </script>
+{% endblock %}

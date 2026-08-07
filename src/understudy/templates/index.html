@@ -1,0 +1,58 @@
+{% extends "base.html" %}
+{% block title %}Understudy — tasks{% endblock %}
+{% macro status_chip(s) %}
+  {% set cls = {'ok':'ok','no_change':'','running':'run','pending':'run','blocked':'crit','error':'crit','needs_login':'warn','could_not_check':'warn'} %}
+  <span class="chip {{ cls.get(s,'') }}">{{ s }}</span>
+{% endmacro %}
+{% block body %}
+  {% if not cfg.claude_configured %}
+    <div class="banner">Claude subscription token isn't set — the agent can't run yet. See docs/SETUP.md.</div>
+  {% endif %}
+
+  {% if total_pending or total_approved %}
+    <div class="banner" style="background:var(--warn,#b45309);color:#fff">
+      ⚠
+      {% if total_pending %}<strong>{{ total_pending }}</strong> action(s) await your approval{% endif %}
+      {% if total_pending and total_approved %} · {% endif %}
+      {% if total_approved %}<strong>{{ total_approved }}</strong> approved &amp; ready to run{% endif %}
+      — see the flagged task(s) below.
+    </div>
+  {% endif %}
+
+  <div style="display:flex;align-items:center;">
+    <h2 style="flex:1;">Tasks</h2>
+    <a class="btn primary" href="{{ url_for('new_task') }}">+ New task</a>
+  </div>
+  <div class="card">
+    {% for t in tasks %}
+      {% set ac = action_counts.get(t.id, {}) %}
+      <div class="row">
+        <span class="name"><a class="link" href="{{ url_for('task_detail', name=t.name) }}">{{ t.name }}</a></span>
+        {% if ac.get('pending') %}<span class="chip crit">⚠ {{ ac['pending'] }} to approve</span>{% endif %}
+        {% if ac.get('approved') %}<span class="chip warn">▶ {{ ac['approved'] }} to run</span>{% endif %}
+        <span class="mono muted">{{ t.schedule }}</span>
+        <span class="chip {{ 'crit' if t.mode.value=='write' else '' }}">{{ t.mode.value }}</span>
+        <span class="spacer"></span>
+        {% if t.enabled %}<span class="chip ok">enabled</span>{% else %}<span class="chip">paused</span>{% endif %}
+      </div>
+    {% else %}
+      <div class="empty">No tasks yet. Click <strong>+ New task</strong> to add your first one.</div>
+    {% endfor %}
+  </div>
+
+  <h2>Recent runs</h2>
+  <div class="card">
+    {% for r in runs %}
+      <div class="row">
+        <span class="mono"><a class="link" href="{{ url_for('run_detail', run_id=r.run_id) }}">{{ r.run_id }}</a></span>
+        {{ status_chip(r.status.value) }}
+        <span class="muted">{{ r.summary[:70] or '—' }}</span>
+        <span class="spacer"></span>
+        {% if r.new_findings %}<span class="chip run">{{ r.new_findings }} new</span>{% endif %}
+        <span class="mono muted">{{ r.started_at }}</span>
+      </div>
+    {% else %}
+      <div class="empty">No runs yet.</div>
+    {% endfor %}
+  </div>
+{% endblock %}

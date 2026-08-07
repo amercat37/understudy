@@ -1,0 +1,15 @@
+# Understudy runtime dependencies (the reasoning brain and the browser live
+# outside Python: Claude Code CLI + Playwright MCP, installed in the Docker image).
+Flask>=3.0,<4.0
+APScheduler>=3.10,<4.0
+python-dotenv>=1.0,<2.0
+cryptography>=42.0,<46.0
+slack_sdk>=3.27,<4.0    # Socket Mode client for interactive Slack buttons
+
+# Office-file support: read uploaded binary assets (docx/pdf/xlsx) and render outputs
+python-docx>=1.1
+pypdf>=4.0
+openpyxl>=3.1
+fpdf2>=2.7          # markdown/HTML -> PDF (no system libs)
+markdown>=3.5       # markdown -> HTML for PDF rendering
+python-pptx>=0.6          # slides -> .pptx

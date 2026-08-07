@@ -1,0 +1,143 @@
+{% extends "base.html" %}
+{% block title %}Sessions — Understudy{% endblock %}
+{% block body %}
+  {% set scls = {'healthy':'ok','seeded':'','logged_out':'crit'} %}
+  {% set slabel = {'healthy':'healthy','seeded':'seeded — not verified','logged_out':'logged out'} %}
+  {% macro login_row(r) %}
+    <div class="row" data-domain="{{ r.domain }}">
+      <span class="name">{{ r.domain }}</span>
+      <span class="chip {{ scls.get(r.status,'') }}" data-chip>{{ slabel.get(r.status, r.status) }}</span>
+      {% if r.hidden and not r.user_hidden %}<span class="chip">ad/tracker</span>{% endif %}
+      <span class="muted" data-msg>{{ r.note }}</span>
+      <span class="spacer"></span>
+      <span class="mono muted" data-checked>{% if r.last_checked %}checked {{ r.last_checked }}{% endif %}</span>
+      <button class="btn" type="button" data-verify onclick="verifyLogin(this)"
+              title="Open this site in the real browser and check whether the saved login still works">Verify</button>
+      <form class="inline" method="post" action="{{ url_for('relogin_login', domain=r.domain) }}">{{ csrf_input() }}
+        <button class="btn" title="Open this site in the real browser so you can sign in again — fixes an expired or unhealthy login that Verify flagged">Re-login</button></form>
+      {% if r.user_hidden %}
+        <form class="inline" method="post" action="{{ url_for('unhide_login', domain=r.domain) }}">{{ csrf_input() }}
+          <button class="btn">Unhide</button></form>
+      {% elif not r.hidden %}
+        <form class="inline" method="post" action="{{ url_for('hide_login', domain=r.domain) }}">{{ csrf_input() }}
+          <button class="btn" title="Hide this row (cookies untouched); reveal it later under Show hidden">Hide</button></form>
+      {% endif %}
+      <form class="inline" method="post" action="{{ url_for('forget_login_route', domain=r.domain) }}"
+            onsubmit="return confirm('Forget {{ r.domain }}? This clears its cookies from the browser profile — you will be signed out of that site.');">{{ csrf_input() }}
+        <button class="btn danger" title="Clear this site's cookies from the browser profile (logs you out there)">Forget</button></form>
+    </div>
+  {% endmacro %}
+
+  {% if login.running %}
+    <div class="card" style="padding:16px;margin-bottom:18px;border:2px solid #d9822b;background:rgba(217,130,43,0.10)">
+      <b>🔓 Interactive login in progress</b> — for <span class="mono">{{ login.url }}</span>.
+      Open the viewer at
+      <a class="mono" href="http://127.0.0.1:{{ login.novnc_port }}/vnc.html" target="_blank">http://127.0.0.1:{{ login.novnc_port }}/vnc.html</a>
+      (tunnel port <span class="mono">{{ login.novnc_port }}</span>), sign in, then Stop. Scheduled tasks are paused.
+      <form method="post" action="{{ url_for('stop_authenticate') }}" style="margin-top:12px">{{ csrf_input() }}
+        <button class="btn danger">Stop login &amp; resume tasks</button>
+      </form>
+    </div>
+  {% endif %}
+
+  <h2>Logins</h2>
+  <p class="hint">Sites you have a saved login for. <b>Seeded</b> means cookies are on disk but no
+    task has verified them yet; <b>healthy</b> / <b>logged out</b> reflect what a run actually found.
+    <b>Verify</b> opens the site in the real browser to check now. <b>Hide</b> tucks a row away
+    (cookies untouched); <b>Forget</b> clears that site's cookies (signs you out). Ad/tracker
+    domains are hidden by default.</p>
+  <div class="card">
+    {% for r in logins %}{{ login_row(r) }}{% else %}
+      <div class="empty">No saved logins yet — use Authenticate below to sign in to a site.</div>
+    {% endfor %}
+  </div>
+
+  {% if hidden_logins %}
+    <details class="addbox">
+      <summary>Show hidden ({{ hidden_logins|length }})</summary>
+      <div class="card">
+        {% for r in hidden_logins %}{{ login_row(r) }}{% endfor %}
+      </div>
+    </details>
+  {% endif %}
+
+  <script>
+    var SCLS = {healthy:'ok', seeded:'', logged_out:'crit'};
+    var SLABEL = {healthy:'healthy', seeded:'seeded — not verified', logged_out:'logged out'};
+    function applyRow(row, d) {
+      var chip = row.querySelector('[data-chip]');
+      chip.className = 'chip ' + (SCLS[d.status] || '');
+      chip.textContent = SLABEL[d.status] || d.status;
+      row.querySelector('[data-checked]').textContent = d.last_checked ? ('checked ' + d.last_checked) : '';
+      var msg = row.querySelector('[data-msg]');
+      var btn = row.querySelector('[data-verify]');
+      if (d.verifying) {
+        msg.textContent = 'checking…'; btn.disabled = true; btn.textContent = 'Checking…';
+      } else {
+        btn.disabled = false; btn.textContent = 'Verify';
+        if (d.verify_result) {
+          var ok = d.verify_result === 'authenticated';
+          msg.textContent = (ok ? '✓ signed in' : (d.verify_result === 'needs_login' ? '✗ needs re-login'
+                            : '· ' + (d.verify_message || d.verify_result)));
+        }
+      }
+    }
+    var polling = false;
+    function poll() {
+      fetch('{{ url_for("logins_status") }}').then(function (r) { return r.json(); }).then(function (data) {
+        var any = false;
+        (data.logins || []).forEach(function (d) {
+          var row = document.querySelector('.row[data-domain="' + d.domain + '"]');
+          if (row) { applyRow(row, d); if (d.verifying) any = true; }
+        });
+        if (any) { setTimeout(poll, 2500); } else { polling = false; }
+      }).catch(function () { polling = false; });
+    }
+    function verifyLogin(btn) {
+      var row = btn.closest('.row');
+      var domain = row.getAttribute('data-domain');
+      btn.disabled = true; btn.textContent = 'Checking…';
+      row.querySelector('[data-msg]').textContent = 'checking…';
+      fetch('/sessions/logins/' + encodeURIComponent(domain) + '/verify', {
+        method: 'POST', headers: {'X-CSRF-Token': '{{ csrf_token }}'}
+      }).then(function (r) { return r.json(); }).then(function (d) {
+        if (!d.ok) {
+          btn.disabled = false; btn.textContent = 'Verify';
+          row.querySelector('[data-msg]').textContent = '✗ ' + (d.message || 'could not start');
+          return;
+        }
+        if (!polling) { polling = true; setTimeout(poll, 1500); }
+      }).catch(function (e) {
+        btn.disabled = false; btn.textContent = 'Verify';
+        row.querySelector('[data-msg]').textContent = 'request failed';
+      });
+    }
+  </script>
+
+  <h2 id="authenticate">Interactive login</h2>
+  <div class="card" style="padding:20px">
+    <p class="hint">The scheduled agent can't clear a login form or a 2FA prompt. Start an interactive
+      login here: it opens the same browser profile the agent uses on a virtual display and serves it
+      over noVNC. Sign in once, and the session is saved for the agent. Scheduled tasks pause while
+      you're logged in and resume when you close it.</p>
+
+    {% if login.running %}
+      <div class="banner">
+        A login is running for <span class="mono">{{ login.url }}</span>.
+        Tunnel port <span class="mono">{{ login.novnc_port }}</span> and open
+        <span class="mono">http://127.0.0.1:{{ login.novnc_port }}/vnc.html</span>, sign in, then Stop.
+      </div>
+      <pre class="log">ssh -L {{ login.novnc_port }}:127.0.0.1:{{ login.novnc_port }} you@your-box
+# then open:  http://127.0.0.1:{{ login.novnc_port }}/vnc.html</pre>
+      <form method="post" action="{{ url_for('stop_authenticate') }}">{{ csrf_input() }}
+        <button class="btn danger">Stop login &amp; resume tasks</button>
+      </form>
+    {% else %}
+      <form method="post" action="{{ url_for('authenticate') }}">{{ csrf_input() }}
+        <label for="url">Site to log in to</label>
+        <input id="url" type="url" name="url" placeholder="https://www.ebay.com">
+        <div style="margin-top:14px"><button class="btn primary">Start authentication</button></div>
+      </form>
+    {% endif %}
+  </div>
+{% endblock %}

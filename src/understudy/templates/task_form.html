@@ -1,0 +1,237 @@
+{% extends "base.html" %}
+{% block title %}{{ 'Edit' if mode=='edit' else 'New' }} task — Understudy{% endblock %}
+{% block body %}
+  <p><a class="link" href="{{ url_for('index') }}">← tasks</a></p>
+  <h2>{{ 'Edit task' if mode=='edit' else 'New task' }}</h2>
+  <div class="card" style="padding:20px">
+    <form method="post" action="{{ url_for('edit_task', name=task.name) if mode=='edit' else url_for('new_task') }}">{{ csrf_input() }}
+      <label for="name">Name</label>
+      {% if mode=='edit' %}
+        <input id="name" type="text" name="name" value="{{ form.name }}" readonly
+               style="opacity:.7" title="A task's name can't be changed after creation">
+      {% else %}
+        <input id="name" type="text" name="name" value="{{ form.name or '' }}"
+               placeholder="ebay-watch-apple-watch" autofocus>
+      {% endif %}
+
+      <label for="email_mode">Email for this job</label>
+      <select id="email_mode" name="email_mode">
+        {% set em = form.email_mode or 'inherit' %}
+        <option value="inherit" {{ 'selected' if em == 'inherit' }}>Follow the global email setting</option>
+        <option value="always" {{ 'selected' if em == 'always' }}>Always email this job (even if global email is off)</option>
+        <option value="never" {{ 'selected' if em == 'never' }}>Never email this job</option>
+      </select>
+      <p class="hint">A plain notification to your own address when this job runs — the same "here's what happened"
+        ping you get on Slack, just by email. It goes straight to your configured address (no tag). The global
+        <em>Send email notifications</em> switch (Settings → Email) is the default; choose <strong>Always</strong>
+        to email this one even when that switch is off (you still need the address + Gmail app password filled in).</p>
+
+      {% set email_ready = cfg.email_configured %}
+      <label style="text-transform:none;font-family:inherit;font-size:14px;color:var(--ink);display:flex;align-items:center;gap:8px;margin-top:16px;{{ 'opacity:.55' if not email_ready }}">
+        <input type="checkbox" name="allow_private_email" style="width:auto"
+               {{ 'checked' if form.allow_private_email }} {{ 'disabled' if not email_ready }}>
+        Send Private Emails connector
+      </label>
+      {% if not email_ready %}
+      <p class="hint" style="color:var(--warn,#b45309)">⚠ Add your email address + Gmail app password in
+        <a class="link" href="{{ url_for('settings_page') }}#email">Settings → Email</a> to enable this.</p>
+      {% endif %}
+      <p class="hint">Lets this job <strong>deliver documents it produces</strong> to your inbox — you write in the
+        prompt e.g. <em>"…email me the tailored resume and cover letter for each match."</em> The agent composes the
+        email(s) and attachments; the app sends them, <strong>only ever to your own address</strong>, capped per run.
+        Works even if the plain-notification switch above is off.</p>
+
+      <label for="private_email_tag">Private email tag <span class="muted" style="text-transform:none">(optional — Gmail plus-addressing)</span></label>
+      <input id="private_email_tag" type="text" name="private_email_tag" value="{{ form.private_email_tag or '' }}"
+             placeholder="jobs" {{ 'disabled' if not email_ready }}>
+      <p class="hint">Documents delivered by the connector above go to your address with <code>+&lt;tag&gt;</code> added
+        (e.g. <code>you+jobs@gmail.com</code>) so you can filter them into a Gmail label. Letters, digits,
+        <code>. _ -</code> only; always a variant of your own address. Blank = your plain address.
+        <em>(Plain run notifications are never tagged.)</em></p>
+
+      <label for="tracked_fields">Track fields over time <span class="muted" style="text-transform:none">(optional — comma-separated)</span></label>
+      <input id="tracked_fields" type="text" name="tracked_fields" value="{{ form.tracked_fields or '' }}" placeholder="price, status">
+      <p class="hint">For a watch, name the values you want a <strong>history</strong> of — e.g. <code>price</code>. Each run
+        records a new point only when that value changes, so you can see drift over time on the task page. The agent is
+        told to report these fields every run. Leave blank for tasks that just summarize or produce documents —
+        this changes nothing about what gets reported to you, only what's kept for later.</p>
+
+      <label for="schedule">Schedule <span class="muted" style="text-transform:none">(5-field cron)</span></label>
+      <input id="schedule" type="text" name="schedule" value="{{ form.schedule or '0 * * * *' }}"
+             placeholder="0 * * * *">
+      <p class="hint">e.g. <span class="mono">0 * * * *</span> = hourly · <span class="mono">*/15 * * * *</span> = every 15 min · <span class="mono">0 9 * * *</span> = 9am daily</p>
+
+      <label for="mode">Safety mode for this task</label>
+      <select id="mode" name="mode">
+        <option value="read" {{ 'selected' if (form.mode or 'read')=='read' }}>read — observe &amp; report only (recommended)</option>
+        <option value="write" {{ 'selected' if form.mode=='write' }}>write — may act on the site (needs global read/write too)</option>
+      </select>
+      <p class="hint">A write task still runs read-only unless the global safety mode is also read/write. Two locks, both must be open.</p>
+
+      {% set caps = form.capabilities or [] %}
+      <label>Page interaction <span class="muted" style="text-transform:none">(read-safe — works even in read-only mode)</span></label>
+      <div class="card" style="padding:12px;background:var(--bg2,transparent)">
+        <label style="text-transform:none;font-family:inherit;font-size:14px;color:var(--ink);display:flex;align-items:flex-start;gap:8px;margin:2px 0">
+          <input type="checkbox" name="web_interact" value="1" style="width:auto;margin-top:3px"
+                 {{ 'checked' if 'web_interact' in caps }}>
+          <span><strong>Allow interactive read</strong> <span class="muted">(web_interact)</span><br>
+            <span class="hint" style="margin:0">Let this task click, type, pick dates, and open items <em>to reveal
+            information</em> — e.g. enter search dates to check availability, or open a message thread. It is instructed
+            to <strong>never</strong> buy, book, bid, send, post, or submit anything; those stay on the approve-first
+            write flow. Leave off for pure look-only tasks.</span></span>
+        </label>
+        <label style="text-transform:none;font-family:inherit;font-size:14px;color:var(--ink);display:flex;align-items:flex-start;gap:8px;margin:6px 0 2px">
+          <input type="checkbox" name="documents" value="1" style="width:auto;margin-top:3px"
+                 {{ 'checked' if 'documents' in caps }}>
+          <span><strong>Document sandbox</strong> <span class="muted">(documents)</span><br>
+            <span class="hint" style="margin:0">Let this task produce and format-preservingly edit real documents
+            (Word/Excel/PDF/PowerPoint/images) using code that runs in an <strong>air-gapped sandbox</strong> (no
+            internet, no access to your data). Bind a document asset to edit it; anything it makes is saved as a
+            downloadable deliverable. Read-safe — it can't touch the outside world.</span></span>
+        </label>
+      </div>
+
+      <label>Write capabilities <span class="muted" style="text-transform:none">(only apply when this task is <em>write</em> and the global mode is read/write)</span></label>
+      <div id="capBox" class="card" style="padding:12px;background:var(--bg2,transparent)">
+        {% for key, name, desc in write_capabilities %}
+        <label style="text-transform:none;font-family:inherit;font-size:14px;color:var(--ink);display:flex;align-items:flex-start;gap:8px;margin:6px 0">
+          <input type="checkbox" name="capabilities" value="{{ key }}" style="width:auto;margin-top:3px"
+                 {{ 'checked' if key in caps }}>
+          <span><strong>{{ name }}</strong> <span class="muted">({{ key }})</span><br>
+            <span class="hint" style="margin:0">{{ desc }}</span></span>
+        </label>
+        {% endfor %}
+        <p class="hint" style="margin-top:8px">⚠ Each is default-denied. Granting one lets this task perform that
+          kind of state-changing action — and only that kind. Irreversible actions (payment, delete, contacting a
+          third party) always ask you first. See <span class="mono">docs/DECISION-write-capabilities.md</span>.</p>
+      </div>
+
+      <label>Resources this task can use <span class="muted" style="text-transform:none">(bind here so “Save &amp; run now” actually works)</span></label>
+      {% macro bindlist(field, items, bound, page, kindattr, gatewrite=false) %}
+      <details class="addbox">
+        <summary>{{ caller() }} <span class="muted">({{ bound|length }} bound)</span></summary>
+        <div class="card" style="padding:12px">
+          {% for it in items %}
+          {% set isw = gatewrite and it[kindattr] == 'write' %}
+          <label style="text-transform:none;font-family:inherit;font-size:14px;color:var(--ink);display:flex;align-items:center;gap:8px;margin:5px 0">
+            <input type="checkbox" name="{{ field }}" value="{{ it.name }}" style="width:auto"
+                   {% if isw %}data-writecap="1"{% endif %} {{ 'checked' if it.name in bound }}>
+            {{ it.name }}{% if kindattr and it[kindattr] %} <span class="muted">({{ it[kindattr] }})</span>{% endif %}
+          </label>
+          {% else %}
+          <p class="muted" style="margin:4px 0">None yet — add on the <a class="link" href="{{ url_for(page) }}">{{ page.replace('_page','') }}</a> tab.</p>
+          {% endfor %}
+        </div>
+      </details>
+      {% endmacro %}
+      {% call bindlist('secret_names', all_secrets, bound_secrets, 'secrets_page', 'kind') %}Credentials{% endcall %}
+      {% call bindlist('asset_names', all_assets, bound_assets, 'assets_page', 'kind') %}Assets{% endcall %}
+      {% call bindlist('mcp_names', all_mcp, bound_mcp, 'mcp_page', 'mode', gatewrite=true) %}MCP servers{% endcall %}
+      <p class="hint">A <span class="mono">write</span> MCP server can only be bound to a <em>write</em>-mode task (it's greyed out in read mode); read servers work in any task.</p>
+
+      <label style="text-transform:none;font-family:inherit;font-size:14px;color:var(--ink);display:flex;align-items:center;gap:8px;margin-top:16px;">
+        <input type="checkbox" name="allow_self_edits" style="width:auto"
+               {{ 'checked' if form.allow_self_edits }}>
+        Let this task propose improvements to its own prompt
+      </label>
+      <p class="hint">Off by default. When on (and self-improvement is enabled globally in Settings), the agent may suggest a better prompt during a run. You always accept or decline — nothing changes on its own.</p>
+      <label for="max_self_edits_per_day">Max proposals per day <span class="muted" style="text-transform:none">(blank = use the global default)</span></label>
+      <input id="max_self_edits_per_day" type="text" name="max_self_edits_per_day"
+             value="{{ form.max_self_edits_per_day if form.max_self_edits_per_day is not none else '' }}" placeholder="inherit global default">
+
+      <label for="prompt">Prompt</label>
+      <textarea id="prompt" name="prompt" placeholder="Log in to eBay and look for Apple Watch Series 8 or newer, LTE, under $100. Report only listings I haven't seen before.">{{ form.prompt or '' }}</textarea>
+      <div class="actions" style="margin-top:8px">
+        <button class="btn" type="button" id="suggestBtn">✨ Ask Claude to improve this</button>
+        <span class="hint" id="suggestNote"></span>
+      </div>
+      <div id="warnBox" style="display:none; margin-top:10px"></div>
+      <div id="suggestBox" style="display:none; margin-top:12px">
+        <label>Claude's suggestion</label>
+        <pre class="log" id="suggestText" style="white-space:pre-wrap"></pre>
+        <button class="btn primary" type="button" id="useSuggestBtn">Use this prompt</button>
+      </div>
+
+      <div style="margin-top:20px" class="actions">
+        <button class="btn primary" type="submit" name="action" value="save">{{ 'Save changes' if mode=='edit' else 'Create task' }}</button>
+        <button class="btn" type="submit" name="action" value="save_run" title="Save, then run it once immediately">Save &amp; run now</button>
+        <a class="btn" href="{{ url_for('task_detail', name=task.name) if mode=='edit' else url_for('index') }}">Cancel</a>
+      </div>
+    </form>
+  </div>
+
+  <script>
+    (function () {
+      const btn = document.getElementById('suggestBtn');
+      const note = document.getElementById('suggestNote');
+      const box = document.getElementById('suggestBox');
+      const out = document.getElementById('suggestText');
+      const useBtn = document.getElementById('useSuggestBtn');
+      const prompt = document.getElementById('prompt');
+      let suggestion = '';
+      btn.addEventListener('click', async function () {
+        if (!prompt.value.trim()) { note.textContent = 'Write a draft first.'; return; }
+        btn.disabled = true; note.textContent = 'Thinking…';
+        try {
+          const modeSel = document.getElementById('mode');
+          const r = await fetch('{{ url_for("suggest_prompt") }}', {
+            method: 'POST',
+            headers: {'Content-Type': 'application/json', 'X-CSRF-Token': '{{ csrf_token }}'},
+            body: JSON.stringify({prompt: prompt.value, mode: modeSel ? modeSel.value : 'read'})
+          });
+          const data = await r.json();
+          const warnBox = document.getElementById('warnBox');
+          warnBox.innerHTML = '';
+          if (data.warnings && data.warnings.length) {
+            warnBox.style.display = 'block';
+            data.warnings.forEach(function (w) {
+              const el = document.createElement('div');
+              el.className = 'flash warn';
+              el.textContent = '⚠ ' + w;
+              warnBox.appendChild(el);
+            });
+          } else { warnBox.style.display = 'none'; }
+          if (data.ok) {
+            suggestion = data.suggestion;
+            out.textContent = data.suggestion;
+            note.textContent = data.notes || '';
+            box.style.display = 'block';
+          } else {
+            note.textContent = data.error || 'Could not get a suggestion.';
+          }
+        } catch (e) {
+          note.textContent = 'Request failed: ' + e;
+        } finally {
+          btn.disabled = false;
+        }
+      });
+      useBtn.addEventListener('click', function () {
+        prompt.value = suggestion;
+        box.style.display = 'none';
+        note.textContent = 'Applied Claude’s suggestion.';
+      });
+    })();
+
+    // Write capabilities AND write MCP servers only apply in write mode. In read mode,
+    // disable + UNCHECK them so a read task visibly (and actually, on save) has no write
+    // powers — they'd be inert anyway (gated at run time by the two locks).
+    (function () {
+      const modeSel = document.getElementById('mode');
+      const capBox = document.getElementById('capBox');
+      if (!modeSel) return;
+      const caps = capBox ? capBox.querySelectorAll('input[name="capabilities"]') : [];
+      const writeServers = document.querySelectorAll('input[data-writecap="1"]');
+      function gate(list, isWrite) {
+        list.forEach(cb => { cb.disabled = !isWrite; if (!isWrite) cb.checked = false; });
+      }
+      function sync() {
+        const isWrite = modeSel.value === 'write';
+        gate(caps, isWrite);
+        gate(writeServers, isWrite);
+        if (capBox) capBox.style.opacity = isWrite ? '1' : '.5';
+      }
+      modeSel.addEventListener('change', sync);
+      sync();
+    })();
+  </script>
+{% endblock %}

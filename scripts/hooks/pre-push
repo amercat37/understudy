@@ -1,0 +1,16 @@
+#!/usr/bin/env bash
+# Pre-push hook: run the test suite and BLOCK the push if anything fails.
+# Bypass in a pinch with:  git push --no-verify
+set -euo pipefail
+cd "$(git rev-parse --show-toplevel)"
+
+PY=.venv/bin/python
+[ -x "$PY" ] || PY=python3
+
+echo "pre-push: running tests before pushing…"
+if ! "$PY" -m pytest -q; then
+  echo
+  echo "pre-push: tests FAILED — push aborted. Fix them, or bypass with 'git push --no-verify'." >&2
+  exit 1
+fi
+echo "pre-push: tests passed — pushing."

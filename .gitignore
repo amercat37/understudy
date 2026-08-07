@@ -1,0 +1,68 @@
+# ─── Secrets — NEVER commit these ────────────────────────────────────────────
+.env
+# local .env overrides (.env.local, .env.production, …) but keep the template
+.env.*
+!.env.example
+.secret.key
+# private keys / vault keys — force-add a real one with `git add -f` if ever needed
+*.key
+*.pem
+prompts.test
+# plaintext credential backup — NEVER commit
+backup_stuff
+
+# ─── Real deployment config (domain, infra middleware names, host paths) ─────
+# Commit the .example / .sample companions instead.
+docker-compose.override.yml
+
+# ─── Local runtime state (data volume, logs, SQLite) ─────────────────────────
+data/
+logs/
+*.log
+*.db
+*.db-wal
+*.db-shm
+*.sqlite
+*.sqlite3
+
+# ─── Python ──────────────────────────────────────────────────────────────────
+.venv/
+venv/
+__pycache__/
+*.py[cod]
+*.egg
+*.egg-info/
+.eggs/
+build/
+dist/
+.pytest_cache/
+.mypy_cache/
+.ruff_cache/
+.tox/
+
+# ─── Coverage ────────────────────────────────────────────────────────────────
+.coverage
+.coverage.*
+coverage.xml
+htmlcov/
+
+# ─── Editor / IDE ────────────────────────────────────────────────────────────
+*.swp
+*.swo
+*~
+*.bak
+*.orig
+*.tmp
+.idea/
+.vscode/
+
+# ─── OS cruft ────────────────────────────────────────────────────────────────
+.DS_Store
+Thumbs.db
+desktop.ini
+
+# ─── Local tooling / agent config ────────────────────────────────────────────
+.claude/settings.local.json
+
+# ─── Private working notes (kept local; never published) ─────────────────────
+STATUS.md

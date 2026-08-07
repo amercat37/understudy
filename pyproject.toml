@@ -1,0 +1,42 @@
+[build-system]
+requires = ["setuptools>=68"]
+build-backend = "setuptools.build_meta"
+
+[project]
+name = "understudy"
+version = "0.1.0"
+description = "A self-hosted, read-only AI agent that watches your accounts and pings you on Slack."
+requires-python = ">=3.10"
+dependencies = [
+    "Flask>=3.0,<4.0",
+    "APScheduler>=3.10,<4.0",
+    "python-dotenv>=1.0,<2.0",
+    "cryptography>=42.0,<46.0",
+    "slack_sdk>=3.27,<4.0",
+]
+
+[project.scripts]
+understudy = "understudy.cli:main"
+
+[tool.setuptools]
+package-dir = {"" = "src"}
+
+[tool.setuptools.packages.find]
+where = ["src"]
+
+[tool.setuptools.package-data]
+understudy = ["templates/*.html", "static/*"]
+
+[tool.pytest.ini_options]
+pythonpath = ["src"]
+testpaths = ["tests"]
+addopts = "-q"
+
+[tool.coverage.run]
+source = ["src/understudy"]
+branch = true
+
+[tool.coverage.report]
+# The CLI __main__ guard and the long-running service connect-loops (real sockets /
+# slack_sdk) aren't unit-testable; exclude so the number reflects reachable logic.
+exclude_lines = ["pragma: no cover", "if __name__ == .__main__.:"]

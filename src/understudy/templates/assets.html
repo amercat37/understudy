@@ -1,0 +1,102 @@
+{% extends "base.html" %}
+{% block title %}Assets — Understudy{% endblock %}
+{% block body %}
+  <h2>Reference assets</h2>
+  <p class="hint">Documents and datasets the agent can use — your resume, a product
+    catalog, a list of keywords. Add text below, or <strong>upload files</strong>
+    (Word, PDF, Excel, text): the agent reads the text; the original file is kept for
+    download. Bind an asset to a task on the task's page. Not secrets (not encrypted) —
+    don't put passwords here.</p>
+
+  <div class="card">
+    {% for a in assets %}
+      <div class="row">
+        <span class="name">{{ a.name }}</span>
+        {% if a.is_binary %}<span class="chip">file</span><span class="mono muted">{{ a.content_type }}</span>
+        {% else %}<span class="chip">{{ a.kind }}</span>{% endif %}
+        <span class="mono muted">{{ a.content|length }} chars{% if a.is_binary and not a.content %} · no text extracted{% endif %}</span>
+        <span class="spacer"></span>
+        <span class="mono muted">updated {{ a.updated_at }}</span>
+        <a class="btn" href="{{ url_for('download_asset', name=a.name) }}">Download</a>
+        {% if not a.is_binary %}
+          <button class="btn" type="button" onclick='editAsset({{ a.name|tojson }}, {{ a.kind|tojson }}, this)'
+                  data-content="{{ a.content|e }}">Edit</button>
+        {% endif %}
+        <form class="inline" method="post" action="{{ url_for('delete_asset', name=a.name) }}"
+              onsubmit="return confirm('Delete asset {{ a.name }}?');">{{ csrf_input() }}
+          <button class="btn danger">Delete</button>
+        </form>
+      </div>
+    {% else %}
+      <div class="empty">No assets yet. Upload a file or add text below.</div>
+    {% endfor %}
+  </div>
+
+  <details class="addbox">
+    <summary>Upload files</summary>
+  <div class="card" style="padding:20px">
+    <form method="post" action="{{ url_for('upload_asset') }}" enctype="multipart/form-data" id="uploadForm">{{ csrf_input() }}
+      <div id="dropzone" style="border:2px dashed var(--line); border-radius:10px; padding:28px; text-align:center; cursor:pointer;">
+        <p style="margin:0 0 6px 0"><strong>Drag &amp; drop files here</strong>, or click to choose</p>
+        <p class="hint" style="margin:0">Word (.docx), PDF, Excel (.xlsx), or text (.txt/.md/.csv). Max 15&nbsp;MB each.</p>
+        <input id="fileInput" type="file" name="files" multiple style="display:none">
+      </div>
+      <div id="fileList" class="mono muted" style="font-size:13px; margin-top:10px"></div>
+      <div style="margin-top:14px"><button class="btn primary" type="submit">Upload</button></div>
+    </form>
+  </div>
+  </details>
+
+  <details class="addbox" id="editor">
+    <summary>Add / edit a text asset</summary>
+  <div class="card" style="padding:20px">
+    <form method="post" action="{{ url_for('save_asset') }}">{{ csrf_input() }}
+      <label for="name">Name</label>
+      <input id="name" type="text" name="name" placeholder="devops-resume">
+      <label for="kind">Kind</label>
+      <select id="kind" name="kind">
+        <option value="document">document</option>
+        <option value="dataset">dataset</option>
+        <option value="text">text</option>
+      </select>
+      <p class="hint">Just a label that tells the agent what the content is — nothing else changes.
+        <b>document</b> = prose (a resume, cover letter, spec) ·
+        <b>dataset</b> = structured data (a CSV, product catalog, keyword list) ·
+        <b>text</b> = freeform / anything else. Pick whichever best fits.</p>
+      <label for="content">Content</label>
+      <textarea id="content" name="content" style="min-height:240px" placeholder="Paste your resume, catalog, keyword list…"></textarea>
+      <div style="margin-top:16px"><button class="btn primary" type="submit">Save asset</button></div>
+    </form>
+  </div>
+  </details>
+
+  <script>
+    function editAsset(name, kind, btn) {
+      document.getElementById('name').value = name;
+      document.getElementById('kind').value = kind;
+      document.getElementById('content').value = btn.getAttribute('data-content');
+      var ed = document.getElementById('editor');
+      ed.open = true;
+      ed.scrollIntoView({behavior:'smooth'});
+    }
+    (function () {
+      var dz = document.getElementById('dropzone');
+      var input = document.getElementById('fileInput');
+      var list = document.getElementById('fileList');
+      function show() {
+        var names = [];
+        for (var i = 0; i < input.files.length; i++) names.push(input.files[i].name);
+        list.textContent = names.length ? ('Selected: ' + names.join(', ')) : '';
+      }
+      dz.addEventListener('click', function () { input.click(); });
+      input.addEventListener('change', show);
+      ['dragover', 'dragenter'].forEach(function (ev) {
+        dz.addEventListener(ev, function (e) { e.preventDefault(); dz.style.borderColor = '#4a90d9'; });
+      });
+      ['dragleave', 'drop'].forEach(function (ev) {
+        dz.addEventListener(ev, function (e) { e.preventDefault(); dz.style.borderColor = 'var(--line)'; });
+      });
+      dz.addEventListener('drop', function (e) { input.files = e.dataTransfer.files; show(); });
+    })();
+  </script>
+{% endblock %}

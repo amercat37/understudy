@@ -1,0 +1,74 @@
+# ── Understudy — deployment override TEMPLATE ────────────────────────────────
+# OPTIONAL. The base docker-compose.yml runs standalone for local use. Use an
+# override only to (a) put the dashboard behind a reverse proxy, and/or
+# (b) relocate the host bind mounts. Copy and adapt:
+#
+#     cp docker-compose.override.yml.example docker-compose.override.yml
+#
+# Compose auto-merges `docker-compose.override.yml` on top of the base file — no
+# `-f` flag needed. Replace every example.com / placeholder path below with yours.
+#
+# NOTE: the `!override` / `!reset` YAML tags need Docker Compose >= 2.20.
+# They REPLACE a base list instead of appending to it (used for networks/ports).
+
+services:
+  understudy:
+
+    # ── Public URL + proxy awareness ─────────────────────────────────────────
+    # Set these only when served over HTTPS through a proxy. Without them the app
+    # defaults to no-proxy (direct socket IP, OAuth callback on loopback).
+    environment:
+      OAUTH_REDIRECT_BASE: "https://understudy.example.com"  # public base for the MCP OAuth callback
+      UNDERSTUDY_BEHIND_PROXY: "true"                        # trust X-Forwarded-*; Secure cookies
+      UNDERSTUDY_PROXY_HOPS: "2"                             # # of trusted proxies (e.g. CDN + Traefik = 2)
+      # TZ / LOG_LEVEL / CLAUDE_MODEL are per-deployment runtime prefs — keep them in .env.
+
+    # ── Relocate host bind mounts (OPTIONAL) ─────────────────────────────────
+    # Merge is by CONTAINER path, so these REPLACE the base `./data` and `./logs`
+    # while `./scripts` and the agent_workspace volume are kept from the base file.
+    # Point /app/data at a BACKED-UP location (it holds the vault key + DB + logins);
+    # /app/logs can live on cheaper, non-backed-up storage. Create the dirs first —
+    # Compose/Docker will otherwise create them as root.
+    volumes:
+      - /srv/understudy/data:/app/data   # <-- a BACKED-UP path (vault key, SQLite DB, browser profile)
+      - /srv/understudy/logs:/app/logs   # <-- an (optionally) NOT-backed-up path (rotating logs)
+
+    # ── Networks ─────────────────────────────────────────────────────────────
+    # Replace the base list: drop `default`, join your proxy's network(s) for
+    # ingress + an egress network (Understudy makes lots of outbound calls), and
+    # keep `compute_internal` so it can still reach the air-gapped sidecar.
+    networks: !override
+      - external          # egress (outbound HTTPS, cert issuance, etc.)
+      - compute_internal  # from the base file — reach the compute sidecar
+      - proxy             # your reverse proxy routes to the app on this network
+
+    # ── Ports ────────────────────────────────────────────────────────────────
+    # For a proxy-only deploy you can drop published ports entirely (the proxy
+    # reaches the app over the shared network). A loopback publish is handy as a
+    # temporary safety net / SSH-tunnel while you verify the proxy path.
+    ports: !override
+      - "127.0.0.1:8765:8765"   # dashboard — loopback only (remove once the proxy path works)
+      - "127.0.0.1:6080:6080"   # noVNC login viewer — loopback only
+
+    # ── Reverse-proxy labels (example: Traefik) ──────────────────────────────
+    # Adapt to your proxy. The middlewares below are illustrative names — define
+    # your own (IP allowlist, rate limit, WAF, …) in your proxy's config, or omit.
+    labels:
+      - "traefik.enable=true"
+      - "traefik.docker.network=proxy"
+      - "traefik.http.routers.understudy.rule=Host(`understudy.example.com`)"
+      - "traefik.http.routers.understudy.entrypoints=websecure"
+      - "traefik.http.routers.understudy.tls=true"
+      - "traefik.http.routers.understudy.service=understudy"
+      # Optional hardening — your own middlewares:
+      # - "traefik.http.routers.understudy.middlewares=understudy-ipallowlist@file,understudy-ratelimit@file"
+      - "traefik.http.services.understudy.loadbalancer.server.port=8765"
+      - "traefik.http.services.understudy.loadbalancer.server.scheme=http"
+
+# Declare the external networks your proxy already provides (created outside this
+# stack). `external: true` means "don't create it, expect it to exist."
+networks:
+  external:
+    external: true
+  proxy:
+    external: true

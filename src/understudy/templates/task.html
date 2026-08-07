@@ -1,0 +1,261 @@
+{% extends "base.html" %}
+{% block title %}{{ task.name }} — Understudy{% endblock %}
+{% macro status_chip(s) %}
+  {% set cls = {'ok':'ok','no_change':'','running':'run','pending':'run','blocked':'crit','error':'crit','needs_login':'warn','could_not_check':'warn'} %}
+  <span class="chip {{ cls.get(s,'') }}">{{ s }}</span>
+{% endmacro %}
+{% block body %}
+  <p><a class="link" href="{{ url_for('index') }}">← tasks</a></p>
+  <h2>{{ task.name }}</h2>
+  <div class="card" style="padding:16px">
+    <dl class="kv">
+      <dt>schedule</dt><dd class="mono">{{ task.schedule }}</dd>
+      <dt>mode</dt><dd>{{ task.mode.value }}{% if task.mode.value=='write' and read_only %} <span class="chip crit">gated (read-only)</span>{% endif %}</dd>
+      <dt>capabilities</dt><dd class="mono">{{ task.capabilities|join(', ') }}</dd>
+      <dt>state</dt><dd>{% if task.enabled %}<span class="chip ok">enabled</span>{% else %}<span class="chip">paused</span>{% endif %}</dd>
+      <dt>self-edits</dt><dd>{% if task.allow_self_edits %}<span class="chip {{ 'ok' if self_edits_on else 'warn' }}">{{ 'on' if self_edits_on else 'on (disabled globally)' }}</span>{% else %}<span class="chip">off</span>{% endif %}
+        {% if task.allow_self_edits %}<span class="muted mono">· max {{ task.max_self_edits_per_day if task.max_self_edits_per_day is not none else 'default' }}/day</span>{% endif %}</dd>
+    </dl>
+    <div style="margin-top:14px" class="actions">
+      <form class="inline" method="post" action="{{ url_for('run_now', name=task.name) }}">{{ csrf_input() }}<button class="btn primary">Run now</button></form>
+      <form class="inline" method="post" action="{{ url_for('toggle_task', name=task.name) }}">{{ csrf_input() }}
+        <button class="btn">{{ 'Pause' if task.enabled else 'Resume' }}</button>
+      </form>
+      <a class="btn" href="{{ url_for('edit_task', name=task.name) }}">Edit</a>
+      <form class="inline" method="post" action="{{ url_for('delete_task', name=task.name) }}"
+            onsubmit="return confirm('Delete task {{ task.name }}? This cannot be undone.');">{{ csrf_input() }}
+        <button class="btn danger">Delete</button>
+      </form>
+    </div>
+  </div>
+
+  {% if pending_actions or approved_actions %}
+  <h2>⚠ Actions awaiting your approval
+    ({{ pending_actions|length }} to decide{% if approved_actions %}, {{ approved_actions|length }} approved{% endif %})</h2>
+  <div class="card" style="padding:16px; border:1px solid var(--warn,#b45309)">
+    <p class="hint">This write task planned state-changing action(s) but performed <strong>none</strong> — it has no write tools until you approve. <strong>Approve</strong>/<strong>Decline</strong> are decisions only; <strong>nothing runs</strong> until you click <strong>Run approved</strong>, which carries out all approved actions in one pass.</p>
+
+    {% if pending_actions %}
+    <div class="actions" style="margin:8px 0">
+      <form class="inline" method="post" action="{{ url_for('decide_all_actions', name=task.name, decision='approve') }}">{{ csrf_input() }}<button class="btn">Approve all</button></form>
+      <form class="inline" method="post" action="{{ url_for('decide_all_actions', name=task.name, decision='decline') }}">{{ csrf_input() }}<button class="btn">Decline all</button></form>
+    </div>
+    {% for a in pending_actions %}
+      <div style="border-top:1px solid var(--line); padding-top:12px; margin-top:12px;">
+        <p><strong>{{ a.description }}</strong>
+          {% if a.irreversible %}<span class="chip crit">irreversible</span>{% endif %}
+          {% if a.capability %}<span class="chip">{{ a.capability }}</span>{% endif %}</p>
+        {% if a.capability == 'email_send' and a.params %}
+          <div class="card" style="padding:10px;margin:6px 0">
+            <div><strong>To:</strong> {{ a.params.get('to', '(none)') }}</div>
+            <div><strong>Subject:</strong> {{ a.params.get('subject', '') }}</div>
+            <pre class="log" style="margin-top:6px">{{ a.params.get('body', '') }}</pre>
+          </div>
+        {% elif a.detail %}<pre class="log">{{ a.detail }}</pre>{% endif %}
+        <div class="actions" style="margin-top:8px">
+          <form class="inline" method="post" action="{{ url_for('approve_action', name=task.name, action_id=a.id) }}">{{ csrf_input() }}<button class="btn primary">Approve</button></form>
+          <form class="inline" method="post" action="{{ url_for('decline_action', name=task.name, action_id=a.id) }}">{{ csrf_input() }}<button class="btn">Decline</button></form>
+          <span class="mono muted">proposed {{ a.created_at }}</span>
+        </div>
+      </div>
+    {% endfor %}
+    {% endif %}
+
+    {% if approved_actions %}
+    <div style="border-top:2px solid var(--warn,#b45309); padding-top:14px; margin-top:16px;">
+      <p><strong>Approved &amp; ready to run ({{ approved_actions|length }})</strong> — not run yet.</p>
+      {% for a in approved_actions %}
+      <div style="padding:5px 0">
+        <span class="chip ok">approved</span> {{ a.description }}
+        {% if a.irreversible %}<span class="chip crit">irreversible</span>{% endif %}
+        <form class="inline" method="post" action="{{ url_for('decline_action', name=task.name, action_id=a.id) }}">{{ csrf_input() }}<button class="btn" style="padding:2px 8px">Undo</button></form>
+      </div>
+      {% endfor %}
+      <form class="inline" method="post" action="{{ url_for('run_approved_actions', name=task.name) }}"
+            onsubmit="return confirm('Run {{ approved_actions|length }} approved action(s) now?');" style="margin-top:12px">{{ csrf_input() }}
+        <button class="btn primary">▶ Run {{ approved_actions|length }} approved action(s)</button>
+      </form>
+    </div>
+    {% endif %}
+  </div>
+  {% endif %}
+
+  <h2>State — watched items ({{ observations|selectattr('status','equalto','active')|list|length }} tracked)</h2>
+  <div class="card">
+    {% for o in observations %}
+      <div class="row">
+        <span class="name">{% if o.url %}<a class="link" href="{{ o.url }}" target="_blank" rel="noopener">{{ o.title or o.item_key }}</a>{% else %}{{ o.title or o.item_key }}{% endif %}</span>
+        {% if o.status=='removed' %}<span class="chip crit">gone</span>{% else %}<span class="chip ok">active</span>{% endif %}
+        {% if o.attributes %}<span class="mono muted">{{ o.attributes }}</span>{% endif %}
+        <span class="spacer"></span>
+        <span class="mono muted">seen {{ o.last_seen }}</span>
+      </div>
+    {% else %}
+      <div class="empty">No state yet — items appear here after the task runs and reports what it sees.</div>
+    {% endfor %}
+  </div>
+
+  {% if task.tracked_fields %}
+  <h2>Tracked history <span class="muted" style="font-size:14px">({{ task.tracked_fields|join(', ') }})</span></h2>
+  <div class="card">
+    {% for h in field_history %}
+      <div class="row">
+        <span class="name">{{ obs_titles.get(h.item_key, h.item_key) }}</span>
+        <span class="chip">{{ h.field }}</span>
+        <span class="mono">{{ h.value }}</span>
+        <span class="spacer"></span>
+        <span class="mono muted">{{ h.observed_at }}</span>
+      </div>
+    {% else %}
+      <div class="empty">No history yet — a point is recorded per field each time its value changes.</div>
+    {% endfor %}
+  </div>
+  {% endif %}
+
+  {% if deliverables %}
+  <h2>Deliverables</h2>
+  <div class="card">
+    {% for d in deliverables %}
+      <div class="row">
+        <a class="name" href="{{ url_for('download_deliverable', deliverable_id=d.id) }}">{{ d.name }}</a>
+        <span class="mono muted">{{ d.content|length }} chars</span>
+        {% if d.delivered %}<span class="chip ok">emailed</span>{% endif %}
+        <span class="spacer"></span>
+        <span class="mono muted">{{ d.created_at }} · run {{ d.run_id }}</span>
+      </div>
+    {% endfor %}
+  </div>
+  {% endif %}
+
+  <h2>Bound credentials</h2>
+  <div class="card" style="padding:16px">
+    <p class="hint">Least privilege: this task can use only the secrets you tick here — nothing else in the vault. Values are never shown, and never go into the agent's prompt; they're used only at login time.</p>
+    <form method="post" action="{{ url_for('bind_credentials', name=task.name) }}">{{ csrf_input() }}
+      {% for s in secrets if s.kind in user_kinds %}
+        <label style="text-transform:none;font-family:inherit;font-size:14px;color:var(--ink);display:flex;align-items:center;gap:8px;margin:8px 0;">
+          <input type="checkbox" name="secret_names" value="{{ s.name }}" style="width:auto"
+                 {{ 'checked' if s.name in bound }}>
+          <span class="name">{{ s.name }}</span>
+          <span class="chip">{{ s.kind }}</span>
+        </label>
+      {% else %}
+        <p class="muted">No credentials in the vault yet. Add one on the <a class="link" href="{{ url_for('secrets_page') }}">Secrets</a> tab.</p>
+      {% endfor %}
+      {% if secrets|selectattr('kind','in',user_kinds)|list %}
+        <div style="margin-top:12px"><button class="btn primary">Save binding</button></div>
+      {% endif %}
+    </form>
+  </div>
+
+  <h2>Bound assets</h2>
+  <div class="card" style="padding:16px">
+    <p class="hint">Reference material this task may use (resume, catalog, keyword list). Managed on the <a class="link" href="{{ url_for('assets_page') }}">Assets</a> tab; tick which ones this task gets.</p>
+    <form method="post" action="{{ url_for('bind_assets', name=task.name) }}">{{ csrf_input() }}
+      {% for a in assets %}
+        <label style="text-transform:none;font-family:inherit;font-size:14px;color:var(--ink);display:flex;align-items:center;gap:8px;margin:8px 0;">
+          <input type="checkbox" name="asset_names" value="{{ a.name }}" style="width:auto" {{ 'checked' if a.name in bound_assets }}>
+          <span class="name">{{ a.name }}</span><span class="chip">{{ a.kind }}</span>
+        </label>
+      {% else %}
+        <p class="muted">No assets yet. Add one on the <a class="link" href="{{ url_for('assets_page') }}">Assets</a> tab.</p>
+      {% endfor %}
+      {% if assets %}<div style="margin-top:12px"><button class="btn primary">Save asset binding</button></div>{% endif %}
+    </form>
+  </div>
+
+  <h2>MCP servers</h2>
+  <div class="card" style="padding:16px">
+    <p class="hint">Tool servers this task may use (managed on the <a class="link" href="{{ url_for('mcp_page') }}">MCP</a> tab). A <span class="mono">read</span> server works in any task; a <span class="mono">write</span> server only runs when this task is write-mode and the global mode is read/write.</p>
+    <form method="post" action="{{ url_for('bind_mcp', name=task.name) }}">{{ csrf_input() }}
+      {% for s in mcp_servers %}
+        <label style="text-transform:none;font-family:inherit;font-size:14px;color:var(--ink);display:flex;align-items:center;gap:8px;margin:8px 0;">
+          <input type="checkbox" name="mcp_names" value="{{ s.name }}" style="width:auto" {{ 'checked' if s.name in bound_mcp }}>
+          <span class="name">{{ s.name }}</span>
+          <span class="chip {{ 'crit' if s.mode=='write' else 'ok' }}">{{ s.mode }}</span>
+          {% if s.mode=='write' and task.mode.value=='read' %}<span class="muted mono">(gated — task is read-only)</span>{% endif %}
+        </label>
+      {% else %}
+        <p class="muted">No MCP servers yet. Add one on the <a class="link" href="{{ url_for('mcp_page') }}">MCP</a> tab.</p>
+      {% endfor %}
+      {% if mcp_servers %}<div style="margin-top:12px"><button class="btn primary">Save MCP binding</button></div>{% endif %}
+    </form>
+  </div>
+
+  {% if pending %}
+  <h2>Proposed prompt changes ({{ pending|length }} pending)</h2>
+  <div class="card" style="padding:16px">
+    <p class="hint">This task suggested an improved prompt during a run. Nothing has changed — accepting it makes it the task's prompt (recorded as a new <span class="mono">self</span> version); declining keeps the current prompt.</p>
+    {% for p in pending %}
+      <div style="border-top:1px solid var(--line); padding-top:14px; margin-top:14px;">
+        {% if p.reason %}<p><strong>Why:</strong> {{ p.reason }}</p>{% endif %}
+        <pre class="log">{{ p.proposed_prompt }}</pre>
+        <div class="actions" style="margin-top:10px">
+          <form class="inline" method="post" action="{{ url_for('accept_proposal', name=task.name, proposal_id=p.id) }}"
+                onsubmit="return confirm('Accept this proposed prompt? It becomes the task\'s new prompt.');">{{ csrf_input() }}
+            <button class="btn primary">Accept</button>
+          </form>
+          <form class="inline" method="post" action="{{ url_for('decline_proposal', name=task.name, proposal_id=p.id) }}">{{ csrf_input() }}
+            <button class="btn">Decline</button>
+          </form>
+          <span class="mono muted">proposed {{ p.created_at }} · run {{ p.run_id }}</span>
+        </div>
+      </div>
+    {% endfor %}
+  </div>
+  {% endif %}
+
+  <h2>Current prompt (v{{ task.prompt_version }})</h2>
+  <pre class="log">{{ task.prompt }}</pre>
+
+  <h2>Prompt history (palimpsest)</h2>
+  <div class="card">
+    {% for v in versions %}
+      <div class="row">
+        <span class="chip">v{{ v.version }}</span>
+        <span class="muted">{{ v.reason }}</span>
+        <span class="chip {{ 'crit' if v.author=='self' else '' }}">{{ v.author }}</span>
+        <span class="spacer"></span>
+        <span class="mono muted">{{ v.created_at }}</span>
+      </div>
+    {% endfor %}
+  </div>
+
+  <h2>Runs</h2>
+  <div class="card">
+    {% for r in runs %}
+      <div class="row">
+        <span class="mono"><a class="link" href="{{ url_for('run_detail', run_id=r.run_id) }}">{{ r.run_id }}</a></span>
+        {{ status_chip(r.status.value) }}
+        <span class="muted">{{ r.summary[:60] or '—' }}</span>
+        <span class="spacer"></span>
+        {% if r.new_findings %}<span class="chip run">{{ r.new_findings }} new</span>{% endif %}
+        <span class="mono muted">{{ r.duration_s }}s</span>
+      </div>
+    {% else %}
+      <div class="empty">No runs yet.</div>
+    {% endfor %}
+  </div>
+
+  <h2 id="chat">Chat about this task</h2>
+  <div class="card" style="padding:16px">
+    <p class="hint">Ask about this task — what it watches, what changed, whether to add a check, or what you might be missing. Advisory and read-only; it answers from this task's live state.</p>
+    {% for m in chat %}
+      <div style="margin:10px 0; padding:10px 12px; border-radius:10px;
+                  background:{{ 'var(--panel)' if m.role=='user' else 'color-mix(in srgb,var(--accent) 8%,transparent)' }};">
+        <div class="mono muted" style="font-size:11px; text-transform:uppercase; letter-spacing:.05em;">{{ 'You' if m.role=='user' else 'Understudy' }}</div>
+        <div style="white-space:pre-wrap; margin-top:3px;">{{ m.content }}</div>
+      </div>
+    {% else %}
+      <p class="muted">No messages yet. Ask something below.</p>
+    {% endfor %}
+    <form method="post" action="{{ url_for('task_chat', name=task.name) }}" style="margin-top:12px">{{ csrf_input() }}
+      <textarea name="message" style="min-height:70px" placeholder="e.g. Has anything disappeared since last week? Should I also watch SE10?"></textarea>
+      <div style="margin-top:8px"><button class="btn primary" type="submit">Send</button></div>
+    </form>
+    {% if chat %}
+    <form method="post" action="{{ url_for('clear_task_chat', name=task.name) }}" style="margin-top:8px">{{ csrf_input() }}
+      <button class="btn">Clear conversation</button>
+    </form>
+    {% endif %}
+  </div>
+{% endblock %}

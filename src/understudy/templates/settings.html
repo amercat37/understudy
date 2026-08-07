@@ -1,0 +1,164 @@
+{% extends "base.html" %}
+{% block title %}Settings — Understudy{% endblock %}
+{% block body %}
+  <h2 id="safety">Safety mode (global)</h2>
+  <div class="card" style="padding:18px">
+    <p class="hint">Read-only is the default and the safe choice: the agent may look and report,
+      never buy, bid, message, or change anything. Switching to read/write lifts that lock for
+      tasks whose own mode is also <span class="mono">write</span>.</p>
+    <form method="post" action="{{ url_for('set_safety') }}"
+          onsubmit="return this.safety_mode.value=='read_only' || confirm('Allow write actions on real accounts? Only tasks set to write mode are affected, but they will be able to act on live sites.');">{{ csrf_input() }}
+      <label for="safety_mode">Mode</label>
+      <select id="safety_mode" name="safety_mode">
+        <option value="read_only" {{ 'selected' if status.read_only }}>read_only — observe &amp; report (recommended)</option>
+        <option value="read_write" {{ 'selected' if not status.read_only }}>read_write — allow write tasks to act</option>
+      </select>
+      <div style="margin-top:14px"><button class="btn primary">Save safety mode</button></div>
+    </form>
+  </div>
+
+  <h2 id="self-improvement">Self-improvement</h2>
+  <div class="card" style="padding:18px">
+    <p class="hint">When on, a task that you've also enabled for self-edits may propose an improved
+      version of its own prompt during a run. Proposals are always <strong>review-first</strong> —
+      you accept or decline on the task's page; nothing is ever applied automatically. This is the
+      global master switch; each task still has its own toggle (off by default).</p>
+    <form method="post" action="{{ url_for('set_self_edits') }}">{{ csrf_input() }}
+      <label style="text-transform:none;font-family:inherit;font-size:14px;color:var(--ink);display:flex;align-items:center;gap:8px;">
+        <input type="checkbox" name="self_edits_enabled" style="width:auto" {{ 'checked' if self_edits_enabled }}>
+        Allow tasks to propose prompt improvements
+      </label>
+      <label for="max_rewrites">Default max proposals per task per day</label>
+      <input id="max_rewrites" type="text" name="max_rewrites" value="{{ max_rewrites }}" placeholder="3" style="max-width:120px">
+      <p class="hint">A per-task setting can override this. Set 0 to pause all proposing without turning the feature off.</p>
+      <div style="margin-top:14px"><button class="btn primary">Save self-improvement settings</button></div>
+    </form>
+  </div>
+
+  <h2 id="slack">Slack notifications</h2>
+  <div class="card" style="padding:18px">
+    <form method="post" action="{{ url_for('set_slack') }}">{{ csrf_input() }}
+      <label style="text-transform:none;font-family:inherit;font-size:14px;color:var(--ink);display:flex;align-items:center;gap:8px;">
+        <input type="checkbox" name="slack_enabled" style="width:auto" {{ 'checked' if status.slack_enabled }}>
+        Send Slack messages
+      </label>
+      <label for="slack_channel">Channel ID</label>
+      <input id="slack_channel" type="text" name="slack_channel" value="{{ status.slack_channel if status.slack_channel != '(unset)' else '' }}" placeholder="C0XXXXXXX">
+      <p class="hint">Status: {{ 'configured ✓' if status.slack_configured else 'not configured' }} · bot token {{ status.slack_bot_token }}</p>
+      <div style="margin-top:14px"><button class="btn primary">Save Slack settings</button></div>
+    </form>
+  </div>
+
+  <h2 id="email">Email-to-self</h2>
+  <div class="card" style="padding:18px">
+    <p class="hint">A second notify channel, locked to <strong>your own address</strong> — read-only-safe like Slack (it only ever emails you). Gmail SMTP: create a
+      <a class="link" href="https://myaccount.google.com/apppasswords" target="_blank" rel="noopener">Google app password</a>
+      and paste it below (stored encrypted in the vault). Enter your email address below.</p>
+    <form method="post" action="{{ url_for('set_email') }}">{{ csrf_input() }}
+      <label style="text-transform:none;font-family:inherit;font-size:14px;color:var(--ink);display:flex;align-items:center;gap:8px;">
+        <input type="checkbox" name="email_enabled" style="width:auto" {{ 'checked' if email.enabled }}>
+        Send email notifications for all jobs by default
+      </label>
+      <p class="hint">The default for every job; a task can override it (<em>always</em> / <em>never</em>) on its own page.</p>
+      <label for="email_to">Send to (your address)</label>
+      <input id="email_to" type="text" name="email_to" value="{{ email.to }}" placeholder="you@gmail.com">
+      <p class="hint">Just your email — every job's run notifications go here plain. A job's
+        <em>Send Private Emails</em> connector can add a Gmail <code>+tag</code> (set per task) so its delivered
+        documents filter into a label; leave that blank and they arrive at this address too.</p>
+      <div style="display:flex; gap:10px;">
+        <div style="flex:2"><label for="email_smtp_user">Gmail address (SMTP user)</label>
+          <input id="email_smtp_user" type="text" name="email_smtp_user" value="{{ email.user }}" placeholder="you@gmail.com"></div>
+        <div style="flex:2"><label for="email_smtp_host">SMTP host</label>
+          <input id="email_smtp_host" type="text" name="email_smtp_host" value="{{ email.host }}"></div>
+        <div style="flex:1"><label for="email_smtp_port">Port</label>
+          <input id="email_smtp_port" type="text" name="email_smtp_port" value="{{ email.port }}"></div>
+      </div>
+      <label for="email_password">App password
+        {% if email_password_set %}<span class="chip ok">set in vault ✓</span>{% else %}<span class="chip">not set</span>{% endif %}</label>
+      <input id="email_password" type="password" name="email_password" placeholder="paste Google app password to set / replace" autocomplete="off">
+      <div style="margin-top:14px; display:flex; gap:8px; align-items:center; flex-wrap:wrap;">
+        <button class="btn primary">Save email settings</button>
+        <button type="button" class="btn" onclick="testCred('email', this)">Test connection</button>
+        <span class="cred-test-result" style="font-size:13px"></span>
+      </div>
+      <p class="hint">Save first, then Test — it connects to Gmail and signs in with the app password (no email is sent).</p>
+    </form>
+  </div>
+
+  <div class="card" style="padding:18px; border:1px solid var(--warn,#b45309)">
+    <p class="hint"><strong>Third-party email allowlist</strong> — for the <code>email_send</code> write
+      capability only. A write task with <code>email_send</code> can propose emailing someone; it is
+      <strong>sent only if the recipient matches this list, and only after you approve it</strong>.
+      <strong>Empty = no third-party email is ever sent.</strong> One per line or comma-separated —
+      exact addresses (<code>bob@acme.com</code>) or whole domains (<code>acme.com</code>).</p>
+    <form method="post" action="{{ url_for('set_email_allowlist') }}">{{ csrf_input() }}
+      <label for="email_send_allowlist">Allowed recipients</label>
+      <textarea id="email_send_allowlist" name="email_send_allowlist" rows="3"
+                placeholder="bob@acme.com&#10;acme.com">{{ email_send_allowlist }}</textarea>
+      <div style="margin-top:12px"><button class="btn primary">Save allowlist</button></div>
+    </form>
+  </div>
+
+  <h2 id="storage">Deliverable storage</h2>
+  <div class="card" style="padding:18px">
+    <p class="hint">Documents a job produces (resumes, rendered Excel/PDF/Word/PowerPoint) are
+      kept in the database and downloadable from each task's page. To stop them growing without
+      bound, only the newest few per task are retained — older ones are pruned automatically.</p>
+    <form method="post" action="{{ url_for('set_storage') }}">{{ csrf_input() }}
+      <label for="deliverable_retention">Deliverables to keep per task</label>
+      <input id="deliverable_retention" type="text" name="deliverable_retention"
+             value="{{ deliverable_retention }}" placeholder="50" style="max-width:120px">
+      <p class="hint">Newest N produced files per task; older ones (and their on-disk copies) are
+        removed on the next run. Set <span class="mono">0</span> to keep everything (no pruning).</p>
+      <div style="margin-top:14px"><button class="btn primary">Save storage settings</button></div>
+    </form>
+  </div>
+
+  <h2 id="tokens">System tokens</h2>
+  <div class="card" style="padding:18px">
+    <p class="hint">Stored encrypted in the vault, write-only — the value is never shown back.
+      Setting one here overrides the matching <span class="mono">.env</span> value. Clearing it
+      falls back to <span class="mono">.env</span>.</p>
+    {% set labels = {'claude_token':'Claude subscription token (CLAUDE_CODE_OAUTH_TOKEN)', 'slack_bot_token':'Slack bot token (xoxb-…)', 'slack_app_token':'Slack app token (xapp-…, optional)'} %}
+    {% set testkind = {'claude_token':'claude', 'slack_bot_token':'slack_bot', 'slack_app_token':'slack_app'} %}
+    {% for key, label in labels.items() %}
+      <div style="border-top:1px solid var(--line); padding-top:14px; margin-top:14px;">
+        <label for="v_{{ key }}">{{ label }}
+          {% if secret_status[key] %}<span class="chip ok">set in vault ✓</span>{% else %}<span class="chip">not set</span>{% endif %}
+        </label>
+        <div class="actions">
+          <form method="post" action="{{ url_for('set_system_secret') }}" style="flex:1; display:flex; gap:8px; align-items:center;">{{ csrf_input() }}
+            <input type="hidden" name="name" value="{{ key }}">
+            <input id="v_{{ key }}" type="password" name="value" placeholder="paste to set / replace" autocomplete="off" style="flex:1">
+            <button class="btn primary">Save</button>
+          </form>
+          <button type="button" class="btn" onclick="testCred('{{ testkind[key] }}', this)">Test</button>
+          {% if secret_status[key] %}
+            <form method="post" action="{{ url_for('delete_system_secret', name=key) }}">{{ csrf_input() }}
+              <button class="btn danger">Clear</button>
+            </form>
+          {% endif %}
+        </div>
+        <span class="cred-test-result" style="font-size:13px"></span>
+      </div>
+    {% endfor %}
+  </div>
+
+  <script>
+    function testCred(kind, btn) {
+      var box = btn.closest('div');
+      var out = box ? box.querySelector('.cred-test-result') : null;
+      if (!out && box && box.parentNode) out = box.parentNode.querySelector('.cred-test-result');
+      var tok = document.querySelector('input[name="csrf_token"]');
+      btn.disabled = true;
+      if (out) { out.textContent = 'Testing…'; out.style.color = ''; }
+      fetch('/settings/test/' + kind, { method: 'POST', headers: { 'X-CSRF-Token': tok ? tok.value : '' } })
+        .then(function (r) { return r.json(); })
+        .then(function (d) {
+          if (out) { out.textContent = (d.ok ? '✓ ' : '✗ ') + d.message; out.style.color = d.ok ? '#137333' : '#b00020'; }
+        })
+        .catch(function (e) { if (out) { out.textContent = '✗ ' + e; out.style.color = '#b00020'; } })
+        .finally(function () { btn.disabled = false; });
+    }
+  </script>
+{% endblock %}
