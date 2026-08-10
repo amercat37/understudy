@@ -129,6 +129,22 @@ def field_history_keep_per_field(db_path: Path, settings: Settings) -> int:
         return settings.field_history_keep_per_field
 
 
+def catalog_retention_days(db_path: Path, settings: Settings) -> int:
+    """Days after which a GONE, un-annotated catalog row is pruned (0 = keep forever).
+    Active rows and any owner-annotated row are always kept. DB overrides the env default."""
+    raw = get(db_path, "catalog_retention_days")
+    if raw is None:
+        return settings.catalog_retention_days
+    try:
+        return max(0, int(raw))
+    except ValueError:
+        return settings.catalog_retention_days
+
+
+def set_catalog_retention_days(db_path: Path, n: int) -> None:
+    set(db_path, "catalog_retention_days", max(0, int(n)))
+
+
 # --- Logins panel: per-user hidden domains (a JSON list under one config key) ---
 def hidden_logins(db_path: Path) -> set:
     """Domains the owner has explicitly hidden from the Logins panel. (Built via a set

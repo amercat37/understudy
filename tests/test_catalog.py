@@ -27,12 +27,24 @@ def _item(key, title="", url="", **attrs):
 
 @pytest.fixture
 def catalog_task(settings) -> Task:
-    """A synced task that opts into the catalog, keyed by company+title."""
+    """A synced catalog task in AGENT-KEY mode (no identity fields) — exercises the
+    fallback path where the agent's own `key` is used verbatim."""
     t = Task(name="jobs", prompt="find jobs", schedule="0 9 * * *",
              mode=TaskMode.READ, capabilities=["web"], catalog=True,
-             catalog_key="company + title", tracked_fields=["source", "company", "salary"])
+             catalog_identity=[], tracked_fields=["source", "company", "salary"])
     db.upsert_task(settings.db_path, t)
     return db.get_task(settings.db_path, "jobs")
+
+
+@pytest.fixture
+def identity_task(settings) -> Task:
+    """A synced catalog task with DETERMINISTIC identity keying on company + title."""
+    t = Task(name="jobs-id", prompt="find jobs", schedule="0 9 * * *",
+             mode=TaskMode.READ, capabilities=["web"], catalog=True,
+             catalog_identity=["company", "title"],
+             tracked_fields=["source", "company", "salary"])
+    db.upsert_task(settings.db_path, t)
+    return db.get_task(settings.db_path, "jobs-id")
 
 
 def _keys(settings, tid, **kw):
@@ -42,17 +54,17 @@ def _keys(settings, tid, **kw):
 # ----------------------------------------------------------- task field round-trip
 def test_task_catalog_fields_round_trip(settings):
     t = Task(name="j", prompt="p", schedule="0 9 * * *",
-             catalog=True, catalog_key="company + title")
+             catalog=True, catalog_identity=["company", "title"])
     db.upsert_task(settings.db_path, t)
     got = db.get_task(settings.db_path, "j")
     assert got.catalog is True
-    assert got.catalog_key == "company + title"
+    assert got.catalog_identity == ["company", "title"]
 
 
 def test_task_catalog_defaults_off(settings, synced_task):
     """A task that never mentions the catalog is opted out — the zero-friction default."""
     assert synced_task.catalog is False
-    assert synced_task.catalog_key == ""
+    assert synced_task.catalog_identity == []
 
 
 def test_task_catalog_toggle_persists_on_edit(settings, catalog_task):
@@ -193,21 +205,21 @@ def test_catalog_table_has_no_forbidden_columns(settings):
 
 # ------------------------------------------------------------- agent prompt block
 def test_prompt_has_catalog_block_only_when_enabled(settings):
-    on = Task(name="a", prompt="p", schedule="0 9 * * *", catalog=True, catalog_key="company + title")
+    on = Task(name="a", prompt="p", schedule="0 9 * * *", catalog=True,
+              catalog_identity=["company", "title"])
     off = Task(name="b", prompt="p", schedule="0 9 * * *", catalog=False)
     p_on = safety.system_preamble(settings, on)
     p_off = safety.system_preamble(settings, off)
     assert "TRACKED COLLECTION" in p_on
-    assert "company + title" in p_on          # the identity hint is passed through
+    assert "company, title" in p_on           # the identity fields are named for the agent
     assert "TRACKED COLLECTION" not in p_off  # zero change to a non-catalog task's prompt
 
 
-def test_prompt_catalog_block_without_key_hint(settings):
-    t = Task(name="a", prompt="p", schedule="0 9 * * *", catalog=True)  # no catalog_key
+def test_prompt_catalog_block_without_identity(settings):
+    t = Task(name="a", prompt="p", schedule="0 9 * * *", catalog=True)  # no identity fields
     p = safety.system_preamble(settings, t)
     assert "TRACKED COLLECTION" in p
-    assert "real-world identity" in p         # generic fallback wording, no "()" hint
-    assert "identity ()" not in p             # empty hint must not leave a stray "()"
+    assert "real-world identity" in p         # agent-key fallback wording
 
 
 # ------------------------------------------------------------- runner integration
@@ -291,14 +303,27 @@ def client(settings, synced_task):
 def test_new_task_form_saves_catalog(settings, client):
     r = client.post("/task/new", data={
         "name": "jobsearch", "prompt": "find jobs", "schedule": "0 9 * * *",
-        "mode": "read", "catalog": "1", "catalog_key": "company + title",
+        "mode": "read", "catalog": "1",
+        "catalog_identity": ["company", "title"],   # the picker posts a list
         "tracked_fields": "source, company, salary",
     }, follow_redirects=True)
     assert r.status_code == 200
     t = db.get_task(settings.db_path, "jobsearch")
     assert t.catalog is True
-    assert t.catalog_key == "company + title"
+    assert t.catalog_identity == ["company", "title"]
     assert t.tracked_fields == ["source", "company", "salary"]
+
+
+def test_new_task_form_identity_must_be_subset_of_tracked(settings, client):
+    """The picker can't smuggle in a field the agent won't report: an identity field
+    that isn't a tracked field (or title/url) is dropped server-side."""
+    client.post("/task/new", data={
+        "name": "jobsub", "prompt": "p", "schedule": "0 9 * * *", "mode": "read",
+        "catalog": "1", "tracked_fields": "company",
+        "catalog_identity": ["company", "title", "salary_bogus"],  # salary_bogus not tracked
+    }, follow_redirects=True)
+    t = db.get_task(settings.db_path, "jobsub")
+    assert t.catalog_identity == ["company", "title"]   # bogus one dropped; title always allowed
 
 
 def test_new_task_without_catalog_checkbox_is_off(settings, client):
@@ -360,3 +385,131 @@ def test_task_detail_no_catalog_section_when_off(settings, client, synced_task):
     r = client.get("/task/ebay-messages")
     assert r.status_code == 200
     assert 'id="catalog"' not in r.get_data(as_text=True)
+
+
+# ------------------------------------------- deterministic identity keying (Fix B)
+def test_identity_key_is_deterministic_across_agent_key_churn(settings, identity_task):
+    idf = identity_task.catalog_identity
+    catalog.save_catalog(settings.db_path, identity_task.id,
+                         [{"key": "r1a", "title": "SWE", "attributes": {"company": "Acme"}}],
+                         identity_fields=idf)
+    catalog.save_catalog(settings.db_path, identity_task.id,
+                         [{"key": "r2-DIFFERENT", "title": "SWE", "attributes": {"company": "Acme"}}],
+                         identity_fields=idf)
+    items = _keys(settings, identity_task.id)
+    assert list(items) == ["acme|swe"]     # one row despite different agent keys; normalized
+
+
+def test_identity_key_normalizes_punctuation_and_case(settings, identity_task):
+    idf = identity_task.catalog_identity
+    catalog.save_catalog(settings.db_path, identity_task.id,
+                         [{"key": "1", "title": "Senior SWE", "attributes": {"company": "Acme, Inc."}}],
+                         identity_fields=idf)
+    catalog.save_catalog(settings.db_path, identity_task.id,
+                         [{"key": "2", "title": "senior  swe", "attributes": {"company": "ACME Inc"}}],
+                         identity_fields=idf)
+    assert db.count_catalog_items(settings.db_path, identity_task.id) == 1   # collapsed
+
+
+def test_identity_missing_field_falls_back_to_agent_key(settings, identity_task):
+    # item lacks 'company' → can't build a full identity key → uses the agent's key
+    catalog.save_catalog(settings.db_path, identity_task.id,
+                         [{"key": "agent-xyz", "title": "SWE", "attributes": {}}],
+                         identity_fields=identity_task.catalog_identity)
+    assert "agent-xyz" in _keys(settings, identity_task.id)
+
+
+def test_no_identity_uses_agent_key(settings, catalog_task):
+    catalog.save_catalog(settings.db_path, catalog_task.id,
+                         [{"key": "literal-key", "title": "X", "attributes": {"company": "Acme"}}],
+                         identity_fields=catalog_task.catalog_identity)   # [] → agent key
+    assert "literal-key" in _keys(settings, catalog_task.id)
+
+
+def test_disappear_reappear_merges_back_with_identity(settings, identity_task):
+    """THE reason for Fix B: a job that drops off and returns re-attaches to its row
+    (keeping owner annotations), even though the agent re-keys it differently."""
+    idf = identity_task.catalog_identity
+    catalog.save_catalog(settings.db_path, identity_task.id,
+                         [{"key": "a1", "title": "SWE", "attributes": {"company": "Acme"}}],
+                         identity_fields=idf)
+    item = _keys(settings, identity_task.id)["acme|swe"]
+    db.set_catalog_owner(settings.db_path, item.id, owner_status="applied")
+    fs = item.first_seen
+    catalog.save_catalog(settings.db_path, identity_task.id, [], identity_fields=idf)  # → gone
+    assert _keys(settings, identity_task.id)["acme|swe"].status == "gone"
+    catalog.save_catalog(settings.db_path, identity_task.id,        # returns, totally new agent key
+                         [{"key": "WILDLY-DIFFERENT", "title": "SWE", "attributes": {"company": "Acme"}}],
+                         identity_fields=idf)
+    items = _keys(settings, identity_task.id)
+    assert list(items) == ["acme|swe"]              # no duplicate row
+    back = items["acme|swe"]
+    assert back.status == "active" and back.owner_status == "applied" and back.first_seen == fs
+
+
+def test_different_company_same_title_are_distinct(settings, identity_task):
+    idf = identity_task.catalog_identity
+    catalog.save_catalog(settings.db_path, identity_task.id, [
+        {"key": "1", "title": "SWE", "attributes": {"company": "Acme"}},
+        {"key": "2", "title": "SWE", "attributes": {"company": "Beta"}},
+    ], identity_fields=idf)
+    assert set(_keys(settings, identity_task.id)) == {"acme|swe", "beta|swe"}
+
+
+def test_runner_passes_identity_for_deterministic_dedup(settings, identity_task):
+    r1 = ('{"outcome":"changes","summary":"1","changes":["New"],'
+          '"state":[{"key":"agentkey-1","title":"SWE","attributes":{"company":"Acme","source":"x"}}]}')
+    r2 = ('{"outcome":"changes","summary":"1","changes":["New"],'
+          '"state":[{"key":"WILDLY-DIFFERENT","title":"SWE","attributes":{"company":"Acme","source":"y"}}]}')
+    slack, _ = _slack(settings)
+    run_task(settings, identity_task, run_cli=_cli_with(r1), slack=slack)
+    run_task(settings, identity_task, run_cli=_cli_with(r2), slack=slack)
+    items = _keys(settings, identity_task.id)
+    assert list(items) == ["acme|swe"]      # runner threaded identity → deduped across runs
+
+
+# --------------------------------------------------------------- retention (prune)
+def _backdate(settings, tid, key, days):
+    import datetime as _dt
+    old = (_dt.datetime.now(_dt.timezone.utc) - _dt.timedelta(days=days)).strftime("%Y-%m-%dT%H:%M:%SZ")
+    with db.cursor(settings.db_path) as cur:
+        cur.execute("UPDATE catalog_items SET last_seen=? WHERE task_id=? AND item_key=?",
+                    (old, tid, key))
+
+
+def test_prune_removes_old_gone_keeps_active_and_recent(settings, catalog_task):
+    tid = catalog_task.id
+    catalog.save_catalog(settings.db_path, tid,
+                         [_item("active1"), _item("gone-old"), _item("gone-recent")])
+    catalog.save_catalog(settings.db_path, tid, [_item("active1")])   # the other two → gone
+    _backdate(settings, tid, "gone-old", 200)                         # older than 90d
+    removed = db.prune_catalog(settings.db_path, tid, 90)
+    remaining = set(_keys(settings, tid))
+    assert removed == 1
+    assert remaining == {"active1", "gone-recent"}                    # only old+gone+unannotated pruned
+
+
+def test_prune_never_touches_annotated(settings, catalog_task):
+    tid = catalog_task.id
+    catalog.save_catalog(settings.db_path, tid, [_item("x")])
+    iid = _keys(settings, tid)["x"].id
+    db.set_catalog_owner(settings.db_path, iid, owner_notes="I applied 8/9")
+    catalog.save_catalog(settings.db_path, tid, [])                   # x → gone
+    _backdate(settings, tid, "x", 500)                               # ancient
+    assert db.prune_catalog(settings.db_path, tid, 90) == 0           # annotated → protected
+    assert db.count_catalog_items(settings.db_path, tid) == 1
+
+
+def test_prune_zero_keeps_everything(settings, catalog_task):
+    tid = catalog_task.id
+    catalog.save_catalog(settings.db_path, tid, [_item("a")])
+    catalog.save_catalog(settings.db_path, tid, [])                   # a → gone
+    _backdate(settings, tid, "a", 999)
+    assert db.prune_catalog(settings.db_path, tid, 0) == 0            # 0 = keep forever
+    assert db.count_catalog_items(settings.db_path, tid) == 1
+
+
+def test_catalog_retention_config_default_and_override(settings):
+    assert appconfig.catalog_retention_days(settings.db_path, settings) == 90
+    appconfig.set_catalog_retention_days(settings.db_path, 120)
+    assert appconfig.catalog_retention_days(settings.db_path, settings) == 120

@@ -330,8 +330,8 @@ _MIGRATIONS = [
      "ALTER TABLE tasks ADD COLUMN tracked_fields TEXT NOT NULL DEFAULT ''"),
     ("tasks", "catalog",
      "ALTER TABLE tasks ADD COLUMN catalog INTEGER NOT NULL DEFAULT 0"),
-    ("tasks", "catalog_key",
-     "ALTER TABLE tasks ADD COLUMN catalog_key TEXT NOT NULL DEFAULT ''"),
+    ("tasks", "catalog_identity",
+     "ALTER TABLE tasks ADD COLUMN catalog_identity TEXT NOT NULL DEFAULT ''"),
     ("assets", "content_type",
      "ALTER TABLE assets ADD COLUMN content_type TEXT NOT NULL DEFAULT 'text/plain'"),
     ("assets", "blob",
@@ -416,7 +416,8 @@ def _row_to_task(r: sqlite3.Row) -> Task:
         tracked_fields=([f for f in r["tracked_fields"].split(",") if f]
                         if "tracked_fields" in r.keys() and r["tracked_fields"] else []),
         catalog=bool(r["catalog"] if "catalog" in r.keys() else 0),
-        catalog_key=(r["catalog_key"] if "catalog_key" in r.keys() else ""),
+        catalog_identity=([f for f in r["catalog_identity"].split(",") if f]
+                          if "catalog_identity" in r.keys() and r["catalog_identity"] else []),
         prompt_version=r["prompt_version"],
         created_at=r["created_at"],
         updated_at=r["updated_at"],
@@ -428,6 +429,7 @@ def upsert_task(db_path: Path, task: Task) -> int:
     prompt version on first insert; records a new version if the prompt changed."""
     caps = ",".join(task.capabilities)
     tracked = ",".join(task.tracked_fields)
+    cat_identity = ",".join(task.catalog_identity)
     # immediate: the prompt-version counter is derived read-then-write; take the
     # write lock up front so two concurrent edits of one task can't both compute
     # the same next version and collide on UNIQUE(task_id, version).
@@ -438,13 +440,13 @@ def upsert_task(db_path: Path, task: Task) -> int:
                 """INSERT INTO tasks(name, prompt, schedule, mode, capabilities,
                                      enabled, allow_self_edits, max_self_edits_per_day,
                                      private_email_tag, email_mode, allow_private_email,
-                                     tracked_fields, catalog, catalog_key,
+                                     tracked_fields, catalog, catalog_identity,
                                      prompt_version, created_at, updated_at)
                    VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)""",
                 (task.name, task.prompt, task.schedule, task.mode.value, caps,
                  int(task.enabled), int(task.allow_self_edits), task.max_self_edits_per_day,
                  task.private_email_tag, task.email_mode, int(task.allow_private_email),
-                 tracked, int(task.catalog), task.catalog_key,
+                 tracked, int(task.catalog), cat_identity,
                  1, task.created_at, task.updated_at),
             )
             task_id = cur.lastrowid
@@ -468,12 +470,12 @@ def upsert_task(db_path: Path, task: Task) -> int:
             """UPDATE tasks SET prompt=?, schedule=?, mode=?, capabilities=?,
                                 enabled=?, allow_self_edits=?, max_self_edits_per_day=?,
                                 private_email_tag=?, email_mode=?, allow_private_email=?,
-                                tracked_fields=?, catalog=?, catalog_key=?,
+                                tracked_fields=?, catalog=?, catalog_identity=?,
                                 prompt_version=?, updated_at=? WHERE id=?""",
             (task.prompt, task.schedule, task.mode.value, caps,
              int(task.enabled), int(task.allow_self_edits), task.max_self_edits_per_day,
              task.private_email_tag, task.email_mode, int(task.allow_private_email),
-             tracked, int(task.catalog), task.catalog_key,
+             tracked, int(task.catalog), cat_identity,
              version, now_utc(), task_id),
         )
         return task_id
@@ -1121,6 +1123,26 @@ def set_catalog_owner(db_path: Path, item_id: int, owner_status: Optional[str] =
     params.append(item_id)
     with cursor(db_path) as cur:
         cur.execute(f"UPDATE catalog_items SET {', '.join(sets)} WHERE id=?", tuple(params))
+
+
+def prune_catalog(db_path: Path, task_id: int, retention_days: int) -> int:
+    """Retention for the catalog: delete rows that are `gone` AND un-annotated (no
+    owner_status / owner_notes) AND haven't been seen in more than `retention_days`
+    days. Currently-active rows and ANY row the owner annotated are always kept —
+    your application history is never pruned. retention_days<=0 keeps everything.
+    Returns how many rows were deleted."""
+    if retention_days <= 0:
+        return 0
+    from datetime import datetime, timedelta, timezone
+    cutoff = (datetime.now(timezone.utc) - timedelta(days=retention_days)).strftime(
+        "%Y-%m-%dT%H:%M:%SZ")
+    with cursor(db_path) as cur:
+        cur.execute(
+            """DELETE FROM catalog_items
+               WHERE task_id=? AND status='gone'
+                 AND owner_status='' AND owner_notes='' AND last_seen < ?""",
+            (task_id, cutoff))
+        return cur.rowcount
 
 
 # ---------------------------------------------------------------------- assets

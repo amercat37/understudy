@@ -96,6 +96,9 @@ class Settings:
     # tracked field), pruned each run so a fast-changing field can't grow unbounded.
     # 0 = keep all.
     field_history_keep_per_field: int = 200
+    # Catalog retention: days after which a GONE, un-annotated catalog row is pruned
+    # (active rows and any owner-annotated row are always kept). 0 = keep forever.
+    catalog_retention_days: int = 90
 
     # --- the reasoning brain (Claude Code on your subscription) ----------
     claude_bin: str = "claude"
@@ -213,6 +216,7 @@ class Settings:
             max_prompt_rewrites_per_day=_env_int("MAX_PROMPT_REWRITES_PER_DAY", 3),
             deliverable_retention_per_task=_env_int("DELIVERABLE_RETENTION_PER_TASK", 50),
             field_history_keep_per_field=_env_int("FIELD_HISTORY_KEEP_PER_FIELD", 200),
+            catalog_retention_days=_env_int("CATALOG_RETENTION_DAYS", 90),
             claude_bin=_env("CLAUDE_BIN", "claude"),
             claude_oauth_token=_env("CLAUDE_CODE_OAUTH_TOKEN"),
             claude_model=_env("CLAUDE_MODEL"),

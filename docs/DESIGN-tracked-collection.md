@@ -32,14 +32,16 @@ A new table `catalog_items`, sibling to `observations`, but **durable**:
 
 | column | meaning |
 |---|---|
-| `task_id, item_key` | UNIQUE — the dedupe identity (agent-assigned `key`) |
+| `task_id, item_key` | UNIQUE — the dedupe key (deterministic from identity fields; see below) |
 | `title, url, fields` | agent-observed; `fields` is the attribute JSON (source, company, salary…) |
 | `status` | `active` \| `gone` — an unreported item is marked gone, **never deleted** |
 | `owner_status, owner_notes` | **owner-set** (dashboard); a run NEVER writes these |
 | `first_seen, last_seen, last_run_id` | provenance; `first_seen` is stable across runs |
 
-Two Task columns opt in: `catalog` (bool) and `catalog_key` (free-text identity hint,
-e.g. `"company + title"`). Which fields are captured reuses the existing `tracked_fields`.
+Two Task columns opt in: `catalog` (bool) and `catalog_identity` (an ordered list of the
+fields that identify a unique item — chosen with a checkbox picker in the task form, drawn
+from the task's `tracked_fields` plus the special `title`/`url`). Which fields are captured
+reuses the existing `tracked_fields`.
 
 ## How it runs (a pure sidecar)
 
@@ -61,24 +63,42 @@ This is the same additive/opt-in/sidecar discipline as `observation_history`: a 
 table + a new opt-in Task field + a gated call in the runner + a gated dashboard section.
 A task that doesn't opt in sees byte-identical behavior and prompt.
 
-## Dedupe = agent judgment (with an honest caveat)
+## Dedupe = deterministic identity keys
 
-Identity is the agent's `state[].key`. A conditional prompt block (added only when
-`task.catalog`) tells the agent to derive a **stable** key from the item's real-world
-identity (`catalog_key`, e.g. company+title) and reuse it across runs, even across
-sources/URL changes. Live testing (python.org/jobs): run 1 catalogued 28 postings; an
-immediate re-run reproduced all 28 keys → **0 new, 28 refreshed** (perfect dedupe);
-narrowing the query marked the absent ones **gone but kept**; widening it **revived**
-them with `first_seen` and owner annotations intact.
+When a task declares `catalog_identity`, the app computes the row key itself, in
+`catalog.save_catalog`, from the **normalized values** of those fields (`title`/`url` read
+the item's top-level fields; any other name reads `attributes[name]`). Normalization
+lowercases and collapses every run of non-alphanumeric characters to `-`, so
+`"Acme, Inc."`, `"ACME Inc"`, and `"acme inc"` all key to `acme-inc`, and a company+title
+identity yields e.g. `crehana|tech-lead-python-remote-latam-full-time`. If identity is
+unset, or an item is missing one of the identity fields, it **falls back to the agent's own
+`key`** (never a partial key), so an item is always catalogued. A conditional prompt block
+(added only when `task.catalog`) tells the agent which identity fields to report so the app
+can build the key; for a non-catalog task the prompt is byte-identical to before.
 
-**Caveat (accepted, per the ledger-vs-judgment decision):** agent keys can occasionally
-drift (a title reworded run-to-run), producing a duplicate row rather than a merge. This
-is low-harm by design — the catalog keeps raw rows, so a bad merge is recoverable and a
-drift shows as a second row, never data loss. Dedupe quality also depends on the agent
-seeing its prior keys as memory; because the catalog is *more* persistent than the
-(pruned) ledger, the natural next improvement is to feed the catalog's own keys back as
-memory, and/or derive the key app-side from the declared identity fields for deterministic
-dedupe. Deferred until there's production evidence it's needed.
+Why deterministic and not the agent's free-form key (the original approach): the key no
+longer depends on the agent wording it the same way each run, so the common **disappear →
+reappear** pattern (a posting drops off the listing for a run, then returns) re-attaches to
+the *same* row — carrying your status/notes — instead of spawning a blank duplicate. This
+replaced an earlier agent-judgment design whose keys occasionally drifted (a reworded title
+→ a duplicate row); that drift was observed live and is what motivated Fix B.
+
+Live validation (python.org/jobs): run 1 catalogued the postings with deterministic
+`company|title` keys; an immediate re-run → **0 new, all refreshed** (perfect dedupe);
+narrowing the query marked the absent ones **gone but kept**; widening it back **revived
+them onto the same rows** — zero duplicates — with `first_seen` and owner annotations
+intact (the exact scenario that produced duplicate rows before Fix B).
+
+## Retention
+
+The catalog grows forever by design, so a bounded retention pass runs after each upsert
+(`db.prune_catalog`, best-effort). Its rule protects everything you care about: it deletes
+**only** rows that are `gone` **and** un-annotated **and** last seen more than
+`catalog_retention_days` ago (global setting, default **90**, DB-overridable, `0` = keep
+forever). Active rows and any row you gave a status or note are **never** pruned — your
+application history is permanent. For a months-long search the catalog settles to
+*everything currently open + everything you engaged with + a rolling ~90 days of recently
+closed postings.*
 
 ## Owner annotations
 
@@ -91,9 +111,15 @@ pipeline (stages/reminders) would be a later, optional layer on top, never in th
 
 ## Testing
 
-31 hermetic tests in `tests/test_catalog.py` cover the DAO, the lifecycle
-(dedupe / gone-keep / revive / owner-preservation / first_seen-stability), the prompt
-block (present only when enabled), the runner sidecar (upsert on success, skipped when
-off, best-effort on failure, untouched on could_not_check), and the web routes (form
-round-trip, annotation, cross-task guard, auth, render). The full suite stays green
-(no regressions), and the whole flow was validated live end-to-end on the dev instance.
+43 hermetic tests in `tests/test_catalog.py` cover the DAO, the lifecycle
+(dedupe / gone-keep / revive / owner-preservation / first_seen-stability), **deterministic
+identity keying** (stable across agent-key churn, punctuation/case normalization,
+missing-field and no-identity fallback, disappear→reappear merge, distinct company/same
+title), **retention** (old-gone-unannotated pruned; active/annotated/recent kept; `0`
+keeps all; config default+override), the prompt block (present only when enabled, names the
+identity fields), the runner sidecar (upsert on success, skipped when off, best-effort on
+failure, untouched on could_not_check, identity threaded through), and the web routes (form
+round-trip, identity-subset validation, annotation, cross-task guard, auth, render). The
+full suite stays green (**728 passed, no regressions**), and the whole flow — including the
+deterministic re-attachment that the earlier drift motivated — was validated live
+end-to-end on the dev instance.

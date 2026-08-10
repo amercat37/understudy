@@ -574,6 +574,7 @@ def create_app(settings: Settings) -> Flask:
             self_edits_enabled=appconfig.self_edits_enabled(settings.db_path, settings),
             max_rewrites=appconfig.max_prompt_rewrites_per_day(settings.db_path, settings),
             deliverable_retention=appconfig.deliverable_retention_per_task(settings.db_path, settings),
+            catalog_retention_days=appconfig.catalog_retention_days(settings.db_path, settings),
             email=email, email_password_set=v.exists("email_password"),
             email_send_allowlist=", ".join(appconfig.email_send_allowlist(settings.db_path)),
         )
@@ -601,6 +602,13 @@ def create_app(settings: Settings) -> Flask:
         except ValueError:
             flash("Deliverables to keep must be a whole number (0 = keep all).", "error")
             return redirect(url_for("settings_page", _anchor="storage"))
+        craw = (request.form.get("catalog_retention_days") or "").strip()
+        if craw:
+            try:
+                appconfig.set_catalog_retention_days(settings.db_path, int(craw))
+            except ValueError:
+                flash("Catalog retention must be a whole number of days (0 = keep forever).", "error")
+                return redirect(url_for("settings_page", _anchor="storage"))
         flash("Storage settings saved.", "ok")
         return redirect(url_for("settings_page", _anchor="storage"))
 
@@ -1247,10 +1255,15 @@ def _task_from_form(form, existing: Task | None = None) -> "tuple[Task | None, s
         if f and f not in tracked_fields:
             tracked_fields.append(f)
     # Persistent catalog ("tracked collection"): read-safe opt-in (its own checkbox,
-    # accepted in any mode). `catalog_key` is a free-text identity hint for dedupe
-    # (e.g. "company + title") shown to the agent — bounded, not otherwise validated.
+    # accepted in any mode). The identity fields (for deterministic dedupe) must be among
+    # the task's tracked fields, plus the special 'title'/'url' — anything else is dropped
+    # so the key can never reference a field the agent won't report. Order preserved, deduped.
     catalog = bool(form.get("catalog"))
-    catalog_key = (form.get("catalog_key", "") or "").strip()[:200]
+    allowed_identity = set(tracked_fields) | {"title", "url"}
+    catalog_identity: list[str] = []
+    for f in form.getlist("catalog_identity"):
+        if f in allowed_identity and f not in catalog_identity:
+            catalog_identity.append(f)
     # Capabilities: 'web' (base read) is always present; the owner may add write
     # capabilities via checkboxes. Only known write caps are accepted, and they only
     # DO anything when this task is mode=write AND the global mode is read/write.
@@ -1278,7 +1291,7 @@ def _task_from_form(form, existing: Task | None = None) -> "tuple[Task | None, s
         allow_private_email=bool(form.get("allow_private_email")),
         tracked_fields=tracked_fields,
         catalog=catalog,
-        catalog_key=catalog_key,
+        catalog_identity=catalog_identity,
         id=(existing.id if existing else None),
     )
     return task, ""
@@ -1294,7 +1307,7 @@ def _task_to_form(task: Task) -> dict:
             "allow_private_email": task.allow_private_email,
             "tracked_fields": ", ".join(task.tracked_fields),
             "catalog": task.catalog,
-            "catalog_key": task.catalog_key,
+            "catalog_identity": list(task.catalog_identity),
             "max_self_edits_per_day": ("" if task.max_self_edits_per_day is None
                                        else task.max_self_edits_per_day)}
 

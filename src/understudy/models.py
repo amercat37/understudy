@@ -97,13 +97,16 @@ class Task:
     # deduplicated, DURABLE record of every item the agent reports — one row per
     # distinct item, with first/last-seen and an active|gone status. Items that drop
     # off (no longer reported) are KEPT and marked gone, not pruned like the live
-    # ledger, so the full set of everything ever seen stays browsable. `catalog_key`
-    # is a free-text hint describing an item's identity (e.g. "company + title"),
-    # handed to the agent so it assigns a stable dedupe `key`. Reuses `tracked_fields`
-    # for which attributes to capture. Owner-set status/notes on a catalog row are
-    # never touched by a run. Pure sidecar — never affects change detection or alerts.
+    # ledger, so the full set of everything ever seen stays browsable. `catalog_identity`
+    # names the fields (from `tracked_fields`, plus "title") that identify a unique item
+    # — the app builds a DETERMINISTIC dedupe key from their normalized values, so the
+    # same item collapses to one row across runs regardless of the agent's wording (it
+    # falls back to the agent's own key only if identity is unset or a field is missing).
+    # Reuses `tracked_fields` for which attributes to capture. Owner-set status/notes on
+    # a catalog row are never touched by a run. Pure sidecar — never affects change
+    # detection or alerts.
     catalog: bool = False
-    catalog_key: str = ""
+    catalog_identity: list[str] = field(default_factory=list)
     id: Optional[int] = None
     prompt_version: int = 1
     created_at: str = field(default_factory=now_utc)

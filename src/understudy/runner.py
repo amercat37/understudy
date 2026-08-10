@@ -233,9 +233,15 @@ def execute_run(
                     if getattr(task, "catalog", False):
                         try:
                             c_new, c_ref, c_gone = catalog.save_catalog(
-                                settings.db_path, task.id or 0, result.state, run_id=run.run_id)
-                            log.info("catalog task=%s: %d new, %d refreshed, %d gone",
-                                     task.name, c_new, c_ref, c_gone)
+                                settings.db_path, task.id or 0, result.state, run_id=run.run_id,
+                                identity_fields=task.catalog_identity)
+                            # Retention: drop only long-gone, un-annotated rows (never
+                            # active or owner-annotated ones). Best-effort like the upsert.
+                            pruned = db.prune_catalog(
+                                settings.db_path, task.id or 0,
+                                appconfig.catalog_retention_days(settings.db_path, settings))
+                            log.info("catalog task=%s: %d new, %d refreshed, %d gone, %d pruned",
+                                     task.name, c_new, c_ref, c_gone, pruned)
                         except Exception:
                             log.exception("catalog upsert failed task=%s (run unaffected)", task.name)
                 changes = list(result.changes)

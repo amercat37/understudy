@@ -356,18 +356,24 @@ def system_preamble(settings: Settings, task: Task, execute: bool = False) -> st
             "genuinely not present for an item, omit that one key rather than guessing.",
         ]
     if getattr(task, "catalog", False):
-        key_hint = (getattr(task, "catalog_key", "") or "").strip()
-        identity = f" ({key_hint})" if key_hint else ""
-        lines += [
-            "",
-            "TRACKED COLLECTION (this task keeps a persistent, deduplicated catalog of items",
-            "across runs): give each item a STABLE 'key' derived from its real-world identity"
-            + identity + ". Use the SAME key for the same item on every run — even if its URL,",
-            "source, or exact wording differs. Minor formatting or location differences are the",
-            "SAME item, so do NOT mint a new key for something you have listed before. This is",
-            "how duplicates are collapsed and how a returning item is recognized. Put the",
-            "collection's fields in each item's 'attributes' (see TRACKED FIELDS above if set).",
-        ]
+        ident = [f for f in getattr(task, "catalog_identity", []) if f]
+        if ident:
+            lines += [
+                "",
+                "TRACKED COLLECTION (this task keeps a persistent, deduplicated catalog): the app",
+                "de-duplicates items on these identity field(s): " + ", ".join(ident) + ". Make sure",
+                "EVERY item reports those exact field(s) — in 'attributes' (or as the item 'title'/'url')",
+                "— using the SAME value for the same real-world item on every run. That is how repeats",
+                "and cross-source duplicates collapse into one catalog row. Report the full current set.",
+            ]
+        else:
+            lines += [
+                "",
+                "TRACKED COLLECTION (this task keeps a persistent, deduplicated catalog): give each item",
+                "a STABLE 'key' derived from its real-world identity and reuse the SAME key every run —",
+                "even if its URL, source, or exact wording differs — so the same item is recognized and",
+                "not duplicated. Report the full current set each run.",
+            ]
     if getattr(task, "allow_private_email", False):
         lines += [
             "",

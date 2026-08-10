@@ -13,15 +13,19 @@ vault (incl. the first-boot key-race regression), runner/ledger/email/slack/web 
 tolerance, and hardening rounds.
 
 ## Tracked collections / catalog (verified live)
-- 31 hermetic tests in `tests/test_catalog.py`: DAO, lifecycle (dedupe / gone-keep / revive /
-  owner-preservation / stable `first_seen`), the conditional prompt block (present only when
-  enabled), the runner sidecar (upsert on success, skipped when off, best-effort on failure,
-  untouched on `could_not_check`), and the web routes (form round-trip, annotation, cross-task
-  guard, auth, render).
-- Live on the dev instance (python.org/jobs): run 1 catalogued 28 postings; an immediate re-run
-  reproduced all 28 keys → **0 new / 28 refreshed** (dedupe); a narrowed query marked the absent
-  ones **gone but kept**; widening **revived** them with `first_seen` + owner annotations intact.
-  A non-catalog task wrote **0 catalog rows** (opt-in), confirming no change to ordinary tasks.
+- 43 hermetic tests in `tests/test_catalog.py`: DAO, lifecycle (dedupe / gone-keep / revive /
+  owner-preservation / stable `first_seen`), **deterministic identity keying** (stable across
+  agent-key churn, punctuation/case normalization, missing-field & no-identity fallback,
+  disappear→reappear merge), **retention** (old-gone-unannotated pruned; active/annotated/recent
+  kept; `0` = keep all), the conditional prompt block, the runner sidecar (upsert on success,
+  skipped when off, best-effort on failure, untouched on `could_not_check`, identity threaded),
+  and the web routes (form round-trip, identity-subset validation, annotation, cross-task guard,
+  auth, render). Full suite: **728 passed, no regressions.**
+- Live on the dev instance (python.org/jobs, identity = company+title): run 1 catalogued the
+  postings with deterministic `company|title` keys; re-run → **0 new / all refreshed** (dedupe);
+  a narrowed query marked the absent ones **gone but kept**; widening back **revived them onto the
+  same rows with 0 duplicates** and owner annotations intact — the exact scenario that produced
+  duplicate rows before deterministic keying. A non-catalog task wrote **0 catalog rows** (opt-in).
 - Resume-tailoring flow (documents + Send Private Emails connector): a task picked 2 best-fit
   jobs and delivered a tailored resume + cover letter (`.docx`) per job to the owner's `+jobs`
   address.

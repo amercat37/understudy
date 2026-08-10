@@ -110,6 +110,12 @@
              value="{{ deliverable_retention }}" placeholder="50" style="max-width:120px">
       <p class="hint">Newest N produced files per task; older ones (and their on-disk copies) are
         removed on the next run. Set <span class="mono">0</span> to keep everything (no pruning).</p>
+      <label for="catalog_retention_days" style="margin-top:12px">Catalog: drop closed items after (days)</label>
+      <input id="catalog_retention_days" type="text" name="catalog_retention_days"
+             value="{{ catalog_retention_days }}" placeholder="90" style="max-width:120px">
+      <p class="hint">For tracked-collection tasks: a catalog row that is <em>gone</em> (no longer listed) and
+        that you never annotated is removed after this many days. Rows you gave a status or note, and
+        anything still active, are <strong>kept forever</strong>. Set <span class="mono">0</span> to keep everything.</p>
       <div style="margin-top:14px"><button class="btn primary">Save storage settings</button></div>
     </form>
   </div>

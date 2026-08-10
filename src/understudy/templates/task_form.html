@@ -68,12 +68,40 @@
             <strong>status &amp; notes</strong>, which a run never overwrites. Use <strong>Track fields over time</strong>
             above to choose which fields (source, company, salary…) are captured. Read-safe.</span></span>
         </label>
-        <label for="catalog_key" style="margin-top:8px">Item identity for de-duplication <span class="muted" style="text-transform:none">(optional)</span></label>
-        <input id="catalog_key" type="text" name="catalog_key" value="{{ form.catalog_key or '' }}" placeholder="company + title">
-        <p class="hint">How to tell two listings are the <em>same</em> item — e.g. <code>company + title</code> for jobs. The
-          agent uses this to give each item a stable key so re-posts and cross-site duplicates collapse into one row.
-          Blank = let the agent judge from the item's defining attributes.</p>
+        <label style="margin-top:8px">Item identity for de-duplication <span class="muted" style="text-transform:none">(tick the fields that make an item unique)</span></label>
+        <div id="catalogIdentityBox" class="card" style="padding:10px;background:transparent"
+             data-selected="{{ (form.catalog_identity or [])|join(',') }}">
+          <span class="hint">Add fields above under “Track fields over time”, then tick the ones that identify a unique item.</span>
+        </div>
+        <p class="hint">The app builds a stable de-dup key from the ticked fields' values (ignoring case &amp; punctuation),
+          so the same item — e.g. <code>company</code> + <code>title</code> for jobs — collapses to one row across runs, even
+          if it drops off and comes back. Tick none = let the agent judge identity itself.</p>
       </div>
+      <script>
+      (function(){
+        var tf = document.getElementById('tracked_fields');
+        var box = document.getElementById('catalogIdentityBox');
+        if(!tf || !box) return;
+        var initial = (box.getAttribute('data-selected')||'').split(',').filter(Boolean);
+        var first = true;
+        function render(){
+          var fields = tf.value.split(',').map(function(s){return s.trim().replace(/ /g,'_');}).filter(Boolean);
+          ['title','url'].forEach(function(x){ if(fields.indexOf(x)<0) fields.push(x); });
+          var checked = {};
+          if(first){ initial.forEach(function(s){checked[s]=true;}); }
+          box.querySelectorAll('input[name="catalog_identity"]:checked').forEach(function(i){checked[i.value]=true;});
+          var html = '';
+          fields.forEach(function(f){
+            html += '<label style="text-transform:none;font-family:inherit;font-size:14px;display:inline-flex;align-items:center;gap:6px;margin:2px 12px 2px 0">'
+                 + '<input type="checkbox" name="catalog_identity" value="'+f+'" style="width:auto"'+(checked[f]?' checked':'')+'> '+f+'</label>';
+          });
+          box.innerHTML = html || '<span class="hint">Add tracked fields above first.</span>';
+          first = false;
+        }
+        render();
+        tf.addEventListener('input', render);
+      })();
+      </script>
 
       <label for="schedule">Schedule <span class="muted" style="text-transform:none">(5-field cron)</span></label>
       <input id="schedule" type="text" name="schedule" value="{{ form.schedule or '0 * * * *' }}"
