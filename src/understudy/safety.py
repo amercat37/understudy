@@ -355,6 +355,19 @@ def system_preamble(settings: Settings, task: Task, execute: bool = False) -> st
             "Keep the key names identical every run so the history lines up. If a field is",
             "genuinely not present for an item, omit that one key rather than guessing.",
         ]
+    if getattr(task, "catalog", False):
+        key_hint = (getattr(task, "catalog_key", "") or "").strip()
+        identity = f" ({key_hint})" if key_hint else ""
+        lines += [
+            "",
+            "TRACKED COLLECTION (this task keeps a persistent, deduplicated catalog of items",
+            "across runs): give each item a STABLE 'key' derived from its real-world identity"
+            + identity + ". Use the SAME key for the same item on every run — even if its URL,",
+            "source, or exact wording differs. Minor formatting or location differences are the",
+            "SAME item, so do NOT mint a new key for something you have listed before. This is",
+            "how duplicates are collapsed and how a returning item is recognized. Put the",
+            "collection's fields in each item's 'attributes' (see TRACKED FIELDS above if set).",
+        ]
     if getattr(task, "allow_private_email", False):
         lines += [
             "",

@@ -31,6 +31,7 @@ then every action is *proposed for your approval* before it runs. See
 - **MCP tool servers** — connect external tools (calendars, issue trackers, your own services) with `none`, `bearer`, `m2m` (client-credentials), interactive `oauth2`, or zero-config `oauth_dcr` (auto-discovery + dynamic registration). Each server is read/write-gated.
 - **Self-improving prompts** — ask Claude to tighten a task's prompt; accept or decline; every version is kept.
 - **Document workspace** — an air-gapped sandbox where a task can edit or generate real `.docx`/`.xlsx` files and deliver them to your inbox.
+- **Tracked collections** — opt-in: keep a persistent, de-duplicated **catalog** of everything a task reports (jobs, listings, new issues…), one row per item, kept even after it drops off, with your own status/notes per row that a run never overwrites.
 - **Defense in depth** — an encrypted secret vault, privilege-separated agent and browser processes, and a no-egress compute sidecar.
 - **Dashboard, chat, and CLI** — a localhost web UI, an MCP control server ("pause the eBay task"), and a command line.
 
@@ -140,6 +141,7 @@ review and execute from your phone without opening the dashboard.
 - **[docs/SECURITY.md](docs/SECURITY.md)** — the read-only model, gating, isolation, and the credential firewall.
 - **[docs/ENVIRONMENT.md](docs/ENVIRONMENT.md)** — every environment variable, its default, and dashboard precedence.
 - **[docs/MCP_OAUTH.md](docs/MCP_OAUTH.md)** — connecting OAuth-protected MCP servers (`m2m`, interactive `oauth2`, and `oauth_dcr`).
+- **[docs/DESIGN-tracked-collection.md](docs/DESIGN-tracked-collection.md)** — the persistent catalog (tracked collections): data model, sidecar wiring, dedupe, owner annotations.
 - **[docs/TESTING.md](docs/TESTING.md)** — what's verified and how to re-run the live checks.
 
 ## Development

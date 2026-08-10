@@ -95,6 +95,47 @@
     {% endfor %}
   </div>
 
+  {% if task.catalog %}
+  <h2 id="catalog">Catalog
+    <span class="muted" style="font-size:14px">({{ catalog_items|selectattr('status','equalto','active')|list|length }} active / {{ catalog_items|length }} total — de-duplicated, kept over time)</span></h2>
+  <div class="card">
+    {% for c in catalog_items %}
+      <div class="row" style="flex-wrap:wrap">
+        <span class="name">{% if c.url %}<a class="link" href="{{ c.url }}" target="_blank" rel="noopener">{{ c.title or c.item_key }}</a>{% else %}{{ c.title or c.item_key }}{% endif %}</span>
+        {% if c.status=='gone' %}<span class="chip crit">gone</span>{% else %}<span class="chip ok">active</span>{% endif %}
+        {% if c.owner_status %}<span class="chip">{{ c.owner_status }}</span>{% endif %}
+        {% if c.fields %}<span class="mono muted">{{ c.fields }}</span>{% endif %}
+        <span class="spacer"></span>
+        <span class="mono muted">seen {{ c.last_seen }}</span>
+        <details style="flex-basis:100%;margin-top:6px">
+          <summary class="muted" style="cursor:pointer">Annotate {% if c.owner_notes %}<span class="mono">— {{ c.owner_notes }}</span>{% endif %}</summary>
+          <form method="post" action="{{ url_for('edit_catalog_item', name=task.name, item_id=c.id) }}"
+                style="display:flex;flex-wrap:wrap;gap:8px;align-items:flex-end;margin-top:6px">{{ csrf_input() }}
+            <div>
+              <label style="text-transform:none" for="st{{ c.id }}">Your status</label>
+              <input id="st{{ c.id }}" type="text" name="owner_status" value="{{ c.owner_status }}"
+                     list="catalog-statuses" placeholder="applied" style="width:160px">
+            </div>
+            <div style="flex:1;min-width:220px">
+              <label style="text-transform:none" for="nt{{ c.id }}">Your notes</label>
+              <input id="nt{{ c.id }}" type="text" name="owner_notes" value="{{ c.owner_notes }}"
+                     placeholder="referred by …, applied 8/9, phone screen 8/15" style="width:100%">
+            </div>
+            <button class="btn">Save</button>
+          </form>
+          <p class="hint" style="margin:4px 0 0">First seen {{ c.first_seen }} · key <code>{{ c.item_key }}</code>. Your status &amp; notes are never changed by a run.</p>
+        </details>
+      </div>
+    {% else %}
+      <div class="empty">No catalog items yet — they appear after the task runs. Items are de-duplicated and kept even after they drop off (marked <em>gone</em>).</div>
+    {% endfor %}
+  </div>
+  <datalist id="catalog-statuses">
+    <option value="saved"></option><option value="applied"></option><option value="interviewing"></option>
+    <option value="offer"></option><option value="rejected"></option><option value="withdrawn"></option>
+  </datalist>
+  {% endif %}
+
   {% if task.tracked_fields %}
   <h2>Tracked history <span class="muted" style="font-size:14px">({{ task.tracked_fields|join(', ') }})</span></h2>
   <div class="card">

@@ -216,6 +216,10 @@ def create_app(settings: Settings) -> Flask:
         field_history = (db.list_field_history(settings.db_path, task.id, limit=100)
                          if task.tracked_fields else [])
         obs_titles = {o.item_key: (o.title or o.item_key) for o in observations}
+        # Persistent catalog (only when the task opts in): the durable, deduplicated
+        # record of everything ever seen, active items first then gone.
+        catalog_items = (db.list_catalog_items(settings.db_path, task.id, limit=500)
+                         if task.catalog else [])
         assets = db.list_assets(settings.db_path)
         bound_assets = db.list_task_assets(settings.db_path, task.id)
         deliverables = db.list_deliverables(settings.db_path, task.id, limit=20)
@@ -230,6 +234,7 @@ def create_app(settings: Settings) -> Flask:
                                approved_actions=approved_actions,
                                observations=observations, assets=assets,
                                field_history=field_history, obs_titles=obs_titles,
+                               catalog_items=catalog_items,
                                bound_assets=bound_assets, deliverables=deliverables, chat=chat,
                                mcp_servers=mcp_servers, bound_mcp=bound_mcp)
 
@@ -461,6 +466,26 @@ def create_app(settings: Settings) -> Flask:
         log.info("declined pending action id=%s for task=%s", action_id, name)
         flash("Action declined. Nothing was done.", "ok")
         return redirect(url_for("task_detail", name=name))
+
+    # ---- persistent catalog: the owner annotates a catalog row (status + notes). These
+    #      owner-set fields are never touched by a run, so a later run can't clobber them.
+    @app.route("/task/<name>/catalog/<int:item_id>/edit", methods=["POST"])
+    @webauth.login_required
+    def edit_catalog_item(name, item_id):
+        task = db.get_task(settings.db_path, name)
+        if not task:
+            abort(404)
+        item = db.get_catalog_item(settings.db_path, item_id)
+        if not item or item.task_id != task.id:
+            abort(404)   # never let an id from another task be edited via this task
+        owner_status = (request.form.get("owner_status", "") or "").strip()[:80]
+        owner_notes = (request.form.get("owner_notes", "") or "").strip()[:2000]
+        db.set_catalog_owner(settings.db_path, item_id,
+                             owner_status=owner_status, owner_notes=owner_notes)
+        log.info("catalog item id=%s annotated for task=%s (status=%r)",
+                 item_id, name, owner_status)
+        flash("Saved.", "ok")
+        return redirect(url_for("task_detail", name=name) + "#catalog")
 
     @app.route("/task/<name>/actions/<decision>_all", methods=["POST"])
     @webauth.login_required
@@ -1221,6 +1246,11 @@ def _task_from_form(form, existing: Task | None = None) -> "tuple[Task | None, s
         f = re.sub(r"[^A-Za-z0-9_.\- ]", "", raw).strip().replace(" ", "_")
         if f and f not in tracked_fields:
             tracked_fields.append(f)
+    # Persistent catalog ("tracked collection"): read-safe opt-in (its own checkbox,
+    # accepted in any mode). `catalog_key` is a free-text identity hint for dedupe
+    # (e.g. "company + title") shown to the agent — bounded, not otherwise validated.
+    catalog = bool(form.get("catalog"))
+    catalog_key = (form.get("catalog_key", "") or "").strip()[:200]
     # Capabilities: 'web' (base read) is always present; the owner may add write
     # capabilities via checkboxes. Only known write caps are accepted, and they only
     # DO anything when this task is mode=write AND the global mode is read/write.
@@ -1247,6 +1277,8 @@ def _task_from_form(form, existing: Task | None = None) -> "tuple[Task | None, s
         email_mode=email_mode,
         allow_private_email=bool(form.get("allow_private_email")),
         tracked_fields=tracked_fields,
+        catalog=catalog,
+        catalog_key=catalog_key,
         id=(existing.id if existing else None),
     )
     return task, ""
@@ -1261,6 +1293,8 @@ def _task_to_form(task: Task) -> dict:
             "email_mode": task.email_mode,
             "allow_private_email": task.allow_private_email,
             "tracked_fields": ", ".join(task.tracked_fields),
+            "catalog": task.catalog,
+            "catalog_key": task.catalog_key,
             "max_self_edits_per_day": ("" if task.max_self_edits_per_day is None
                                        else task.max_self_edits_per_day)}
 

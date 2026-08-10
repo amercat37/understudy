@@ -25,6 +25,7 @@ from typing import Iterator, Optional
 
 from .models import (
     Asset,
+    CatalogItem,
     ChatMessage,
     Deliverable,
     FieldHistory,
@@ -208,6 +209,31 @@ CREATE TABLE IF NOT EXISTS observation_history (
     observed_at TEXT NOT NULL
 );
 
+-- Persistent catalog for opt-in "tracked collection" tasks (tasks.catalog=1). Unlike
+-- observations (the live set, pruned when unreported), catalog rows are DURABLE: an
+-- item that stops being reported is marked status='gone', never deleted, so the full
+-- set of everything ever seen stays browsable and dedupe survives across runs.
+-- `fields` is the agent-observed attribute JSON; owner_status/owner_notes are owner-set
+-- (dashboard) and NEVER touched by a run. A pure sidecar — never affects change
+-- detection or the notify decision. See catalog.py.
+CREATE TABLE IF NOT EXISTS catalog_items (
+    id           INTEGER PRIMARY KEY AUTOINCREMENT,
+    task_id      INTEGER NOT NULL REFERENCES tasks(id) ON DELETE CASCADE,
+    item_key     TEXT NOT NULL,                  -- stable dedupe key (agent-assigned)
+    title        TEXT NOT NULL DEFAULT '',
+    url          TEXT NOT NULL DEFAULT '',
+    fields       TEXT NOT NULL DEFAULT '{}',     -- json of the agent-observed attributes
+    status       TEXT NOT NULL DEFAULT 'active', -- active | gone
+    owner_status TEXT NOT NULL DEFAULT '',       -- owner-set (applied|interviewing|…)
+    owner_notes  TEXT NOT NULL DEFAULT '',       -- owner-set free text
+    last_run_id  TEXT NOT NULL DEFAULT '',
+    first_seen   TEXT NOT NULL,
+    last_seen    TEXT NOT NULL,
+    created_at   TEXT NOT NULL,
+    updated_at   TEXT NOT NULL,
+    UNIQUE(task_id, item_key)
+);
+
 -- Reference documents/datasets the agent uses (resume, product catalog). NOT
 -- secrets — plain content, editable in the UI, materialized into a task's folder
 -- at run time. Bound to tasks via task_assets (least privilege, like credentials).
@@ -282,6 +308,7 @@ CREATE INDEX IF NOT EXISTS idx_proposals_task ON prompt_proposals(task_id, statu
 CREATE INDEX IF NOT EXISTS idx_pending_actions_task ON pending_actions(task_id, status);
 CREATE INDEX IF NOT EXISTS idx_observations_task ON observations(task_id, status);
 CREATE INDEX IF NOT EXISTS idx_obs_history ON observation_history(task_id, item_key, field, observed_at);
+CREATE INDEX IF NOT EXISTS idx_catalog_task ON catalog_items(task_id, status, last_seen);
 CREATE INDEX IF NOT EXISTS idx_chat_task ON chat_messages(task_id, created_at);
 """
 
@@ -301,6 +328,10 @@ _MIGRATIONS = [
      "ALTER TABLE tasks ADD COLUMN allow_private_email INTEGER NOT NULL DEFAULT 0"),
     ("tasks", "tracked_fields",
      "ALTER TABLE tasks ADD COLUMN tracked_fields TEXT NOT NULL DEFAULT ''"),
+    ("tasks", "catalog",
+     "ALTER TABLE tasks ADD COLUMN catalog INTEGER NOT NULL DEFAULT 0"),
+    ("tasks", "catalog_key",
+     "ALTER TABLE tasks ADD COLUMN catalog_key TEXT NOT NULL DEFAULT ''"),
     ("assets", "content_type",
      "ALTER TABLE assets ADD COLUMN content_type TEXT NOT NULL DEFAULT 'text/plain'"),
     ("assets", "blob",
@@ -384,6 +415,8 @@ def _row_to_task(r: sqlite3.Row) -> Task:
         allow_private_email=bool(r["allow_private_email"] if "allow_private_email" in r.keys() else 0),
         tracked_fields=([f for f in r["tracked_fields"].split(",") if f]
                         if "tracked_fields" in r.keys() and r["tracked_fields"] else []),
+        catalog=bool(r["catalog"] if "catalog" in r.keys() else 0),
+        catalog_key=(r["catalog_key"] if "catalog_key" in r.keys() else ""),
         prompt_version=r["prompt_version"],
         created_at=r["created_at"],
         updated_at=r["updated_at"],
@@ -405,12 +438,14 @@ def upsert_task(db_path: Path, task: Task) -> int:
                 """INSERT INTO tasks(name, prompt, schedule, mode, capabilities,
                                      enabled, allow_self_edits, max_self_edits_per_day,
                                      private_email_tag, email_mode, allow_private_email,
-                                     tracked_fields, prompt_version, created_at, updated_at)
-                   VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)""",
+                                     tracked_fields, catalog, catalog_key,
+                                     prompt_version, created_at, updated_at)
+                   VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)""",
                 (task.name, task.prompt, task.schedule, task.mode.value, caps,
                  int(task.enabled), int(task.allow_self_edits), task.max_self_edits_per_day,
                  task.private_email_tag, task.email_mode, int(task.allow_private_email),
-                 tracked, 1, task.created_at, task.updated_at),
+                 tracked, int(task.catalog), task.catalog_key,
+                 1, task.created_at, task.updated_at),
             )
             task_id = cur.lastrowid
             cur.execute(
@@ -433,11 +468,13 @@ def upsert_task(db_path: Path, task: Task) -> int:
             """UPDATE tasks SET prompt=?, schedule=?, mode=?, capabilities=?,
                                 enabled=?, allow_self_edits=?, max_self_edits_per_day=?,
                                 private_email_tag=?, email_mode=?, allow_private_email=?,
-                                tracked_fields=?, prompt_version=?, updated_at=? WHERE id=?""",
+                                tracked_fields=?, catalog=?, catalog_key=?,
+                                prompt_version=?, updated_at=? WHERE id=?""",
             (task.prompt, task.schedule, task.mode.value, caps,
              int(task.enabled), int(task.allow_self_edits), task.max_self_edits_per_day,
              task.private_email_tag, task.email_mode, int(task.allow_private_email),
-             tracked, version, now_utc(), task_id),
+             tracked, int(task.catalog), task.catalog_key,
+             version, now_utc(), task_id),
         )
         return task_id
 
@@ -967,6 +1004,123 @@ def prune_field_history(db_path: Path, task_id: int, item_key: str, field: str, 
             (task_id, item_key, field, task_id, item_key, field, keep),
         )
         return cur.rowcount
+
+
+# --------------------------------------------------- catalog (tracked collection)
+def _row_to_catalog_item(r: sqlite3.Row) -> CatalogItem:
+    keys = r.keys()
+    return CatalogItem(
+        id=r["id"], task_id=r["task_id"], item_key=r["item_key"], title=r["title"],
+        url=r["url"], fields=json.loads(r["fields"] or "{}"), status=r["status"],
+        owner_status=r["owner_status"] if "owner_status" in keys else "",
+        owner_notes=r["owner_notes"] if "owner_notes" in keys else "",
+        last_run_id=r["last_run_id"] if "last_run_id" in keys else "",
+        first_seen=r["first_seen"], last_seen=r["last_seen"],
+        created_at=r["created_at"], updated_at=r["updated_at"],
+    )
+
+
+def list_catalog_items(db_path: Path, task_id: int, status: Optional[str] = None,
+                       limit: Optional[int] = None) -> list[CatalogItem]:
+    """Catalog rows for a task, most-recently-seen first — optionally scoped to a
+    status ('active' | 'gone')."""
+    q = "SELECT * FROM catalog_items WHERE task_id=?"
+    params: list = [task_id]
+    if status:
+        q += " AND status=?"
+        params.append(status)
+    q += " ORDER BY last_seen DESC, id DESC"
+    if limit is not None:
+        q += " LIMIT ?"
+        params.append(limit)
+    with cursor(db_path) as cur:
+        return [_row_to_catalog_item(r) for r in cur.execute(q, tuple(params)).fetchall()]
+
+
+def count_catalog_items(db_path: Path, task_id: int, status: Optional[str] = None) -> int:
+    q = "SELECT COUNT(*) AS n FROM catalog_items WHERE task_id=?"
+    params: list = [task_id]
+    if status:
+        q += " AND status=?"
+        params.append(status)
+    with cursor(db_path) as cur:
+        return cur.execute(q, tuple(params)).fetchone()["n"]
+
+
+def get_catalog_item(db_path: Path, item_id: int) -> Optional[CatalogItem]:
+    with cursor(db_path) as cur:
+        r = cur.execute("SELECT * FROM catalog_items WHERE id=?", (item_id,)).fetchone()
+        return _row_to_catalog_item(r) if r else None
+
+
+def get_catalog_item_by_key(db_path: Path, task_id: int, item_key: str) -> Optional[CatalogItem]:
+    with cursor(db_path) as cur:
+        r = cur.execute("SELECT * FROM catalog_items WHERE task_id=? AND item_key=?",
+                        (task_id, item_key)).fetchone()
+        return _row_to_catalog_item(r) if r else None
+
+
+def upsert_catalog_item(db_path: Path, item: CatalogItem) -> None:
+    """Insert a new catalog row, or refresh an existing one for (task_id, item_key).
+
+    On conflict ONLY the agent-observed columns + last_seen/status/run are updated —
+    `first_seen` is preserved and the owner-set columns (owner_status, owner_notes)
+    are deliberately NEVER in the DO UPDATE clause, so a run can never clobber the
+    owner's annotations."""
+    now = now_utc()
+    with cursor(db_path) as cur:
+        cur.execute(
+            """INSERT INTO catalog_items(task_id, item_key, title, url, fields, status,
+                    owner_status, owner_notes, last_run_id, first_seen, last_seen,
+                    created_at, updated_at)
+               VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?)
+               ON CONFLICT(task_id, item_key) DO UPDATE SET
+                    title=excluded.title, url=excluded.url, fields=excluded.fields,
+                    status=excluded.status, last_run_id=excluded.last_run_id,
+                    last_seen=excluded.last_seen, updated_at=excluded.updated_at""",
+            (item.task_id, item.item_key, item.title, item.url, json.dumps(item.fields),
+             item.status, item.owner_status, item.owner_notes, item.last_run_id,
+             item.first_seen, item.last_seen, now, now),
+        )
+
+
+def mark_catalog_gone(db_path: Path, task_id: int, present_keys) -> int:
+    """Mark every currently-active catalog row for this task whose key is NOT in
+    `present_keys` as status='gone' (kept, not deleted). Returns rows changed."""
+    present = set(present_keys or [])
+    now = now_utc()
+    with cursor(db_path) as cur:
+        rows = cur.execute(
+            "SELECT item_key FROM catalog_items WHERE task_id=? AND status='active'",
+            (task_id,)).fetchall()
+        gone = [r["item_key"] for r in rows if r["item_key"] not in present]
+        for key in gone:
+            cur.execute(
+                "UPDATE catalog_items SET status='gone', updated_at=? "
+                "WHERE task_id=? AND item_key=?",
+                (now, task_id, key))
+        return len(gone)
+
+
+def set_catalog_owner(db_path: Path, item_id: int, owner_status: Optional[str] = None,
+                      owner_notes: Optional[str] = None) -> None:
+    """Owner edit of a catalog row's status/notes. Only the fields explicitly passed
+    are changed; the agent-observed columns are left untouched."""
+    sets: list[str] = []
+    params: list = []
+    if owner_status is not None:
+        sets.append("owner_status=?")
+        params.append(owner_status)
+    if owner_notes is not None:
+        sets.append("owner_notes=?")
+        params.append(owner_notes)
+    if not sets:
+        return
+    sets.append("updated_at=?")
+    params.append(now_utc())
+    params.append(item_id)
+    with cursor(db_path) as cur:
+        cur.execute(f"UPDATE catalog_items SET {', '.join(sets)} WHERE id=?", tuple(params))
 
 
 # ---------------------------------------------------------------------- assets

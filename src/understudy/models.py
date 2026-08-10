@@ -93,6 +93,17 @@ class Task:
     # later. Consequence-free — this feeds history only, never the alert decision. The
     # names are also handed to the agent so it reliably reports them each run.
     tracked_fields: list[str] = field(default_factory=list)
+    # Persistent catalog (opt-in "tracked collection"). When on, the app keeps a
+    # deduplicated, DURABLE record of every item the agent reports — one row per
+    # distinct item, with first/last-seen and an active|gone status. Items that drop
+    # off (no longer reported) are KEPT and marked gone, not pruned like the live
+    # ledger, so the full set of everything ever seen stays browsable. `catalog_key`
+    # is a free-text hint describing an item's identity (e.g. "company + title"),
+    # handed to the agent so it assigns a stable dedupe `key`. Reuses `tracked_fields`
+    # for which attributes to capture. Owner-set status/notes on a catalog row are
+    # never touched by a run. Pure sidecar — never affects change detection or alerts.
+    catalog: bool = False
+    catalog_key: str = ""
     id: Optional[int] = None
     prompt_version: int = 1
     created_at: str = field(default_factory=now_utc)
@@ -244,6 +255,36 @@ class FieldHistory:
     run_id: str = ""
     id: Optional[int] = None
     observed_at: str = field(default_factory=now_utc)
+
+
+@dataclass
+class CatalogItem:
+    """One row in a task's persistent catalog (opt-in "tracked collection").
+
+    Unlike an `Observation` (the live watch set, pruned when the agent stops
+    reporting it), a catalog item is DURABLE: once seen it is kept, marked `gone`
+    when it stops being reported rather than deleted, so the full history of
+    everything ever seen stays browsable and dedupe survives across runs. `fields`
+    is the agent-observed attribute dict (source, company, title, salary, …).
+    `owner_status` and `owner_notes` are set by the owner in the dashboard and are
+    NEVER overwritten by a run. Pure sidecar — never affects change detection or
+    the notify decision. See `catalog.py`.
+    """
+
+    task_id: int
+    item_key: str
+    title: str = ""
+    url: str = ""
+    fields: dict = field(default_factory=dict)
+    status: str = "active"          # active | gone
+    owner_status: str = ""          # owner-set (e.g. applied | interviewing | rejected)
+    owner_notes: str = ""           # owner-set free text
+    last_run_id: str = ""
+    id: Optional[int] = None
+    first_seen: str = field(default_factory=now_utc)
+    last_seen: str = field(default_factory=now_utc)
+    created_at: str = field(default_factory=now_utc)
+    updated_at: str = field(default_factory=now_utc)
 
 
 @dataclass

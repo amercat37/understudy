@@ -56,6 +56,25 @@
         told to report these fields every run. Leave blank for tasks that just summarize or produce documents —
         this changes nothing about what gets reported to you, only what's kept for later.</p>
 
+      <label>Persistent catalog <span class="muted" style="text-transform:none">(read-safe — a deduplicated, browsable record over time)</span></label>
+      <div class="card" style="padding:12px;background:var(--bg2,transparent)">
+        <label style="text-transform:none;font-family:inherit;font-size:14px;color:var(--ink);display:flex;align-items:flex-start;gap:8px;margin:2px 0">
+          <input type="checkbox" name="catalog" value="1" style="width:auto;margin-top:3px"
+                 {{ 'checked' if form.catalog }}>
+          <span><strong>Keep a tracked collection</strong> <span class="muted">(catalog)</span><br>
+            <span class="hint" style="margin:0">Keep a <strong>persistent, deduplicated</strong> record of every item this
+            task reports — one row per item, kept even after it drops off (marked <em>gone</em>, not deleted). Ideal for a
+            job search, a listings hunt, new grants/papers, and the like. You can annotate each row with your own
+            <strong>status &amp; notes</strong>, which a run never overwrites. Use <strong>Track fields over time</strong>
+            above to choose which fields (source, company, salary…) are captured. Read-safe.</span></span>
+        </label>
+        <label for="catalog_key" style="margin-top:8px">Item identity for de-duplication <span class="muted" style="text-transform:none">(optional)</span></label>
+        <input id="catalog_key" type="text" name="catalog_key" value="{{ form.catalog_key or '' }}" placeholder="company + title">
+        <p class="hint">How to tell two listings are the <em>same</em> item — e.g. <code>company + title</code> for jobs. The
+          agent uses this to give each item a stable key so re-posts and cross-site duplicates collapse into one row.
+          Blank = let the agent judge from the item's defining attributes.</p>
+      </div>
+
       <label for="schedule">Schedule <span class="muted" style="text-transform:none">(5-field cron)</span></label>
       <input id="schedule" type="text" name="schedule" value="{{ form.schedule or '0 * * * *' }}"
              placeholder="0 * * * *">

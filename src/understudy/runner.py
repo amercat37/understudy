@@ -20,7 +20,7 @@ import time
 import uuid
 
 from . import agent as agent_mod
-from . import appconfig, db, ledger, mcp_runtime, notify, render, resolve, sessions
+from . import appconfig, catalog, db, ledger, mcp_runtime, notify, render, resolve, sessions
 from .config import Settings
 from .email_notify import make_email
 from .logging_setup import bind_run, get_logger, unbind_run
@@ -225,6 +225,19 @@ def execute_run(
                         history_keep=appconfig.field_history_keep_per_field(settings.db_path, settings))
                     log.info("state task=%s: %d item(s) stored, %d change(s) reported",
                              task.name, kept, len(result.changes))
+                    # Persistent catalog (opt-in "tracked collection"): upsert the same
+                    # reported set into the durable, deduplicated catalog. A pure sidecar,
+                    # exactly like the tracked-field journal above — best-effort (a failure
+                    # is logged, never raised) and it NEVER touches `changes`, the run
+                    # status, or the notify decision.
+                    if getattr(task, "catalog", False):
+                        try:
+                            c_new, c_ref, c_gone = catalog.save_catalog(
+                                settings.db_path, task.id or 0, result.state, run_id=run.run_id)
+                            log.info("catalog task=%s: %d new, %d refreshed, %d gone",
+                                     task.name, c_new, c_ref, c_gone)
+                        except Exception:
+                            log.exception("catalog upsert failed task=%s (run unaffected)", task.name)
                 changes = list(result.changes)
                 run.new_findings = len(changes)
 
