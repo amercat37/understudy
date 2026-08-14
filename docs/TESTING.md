@@ -20,7 +20,20 @@ tolerance, and hardening rounds.
   kept; `0` = keep all), the conditional prompt block, the runner sidecar (upsert on success,
   skipped when off, best-effort on failure, untouched on `could_not_check`, identity threaded),
   and the web routes (form round-trip, identity-subset validation, annotation, cross-task guard,
-  auth, render). Full suite: **728 passed, no regressions.**
+  auth, render). Full suite: **736 passed, no regressions.**
+
+## In-place document delivery (verified live)
+- 8 hermetic tests in `tests/test_resume_delivery.py`: headless-LibreOffice `docx`→`pdf` render
+  + `pdf_page_count` (multi-page detection; `0` on garbage), a produced sandbox file attached
+  **verbatim** (exact bytes), `convert:"pdf"` yielding a real PDF, the markdown path staying
+  backward-compatible, a missing produced file falling back cleanly, and a **regression guard**
+  that `parse_result` preserves the `file`/`convert` attachment keys (dropping them silently
+  degraded delivery to a blank doc).
+- Live on the dev instance: a job task edited the real résumé **in place** and delivered
+  `Resume - <co>.docx` (28,983 B, sizes `[11,12,16]`, **2 pages**) + a faithful
+  `Resume - <co>.pdf` (70,825 B, 2 pages) + tailored cover letter — original fonts, size
+  hierarchy, bullets, and the EARLIER PROFESSIONAL EXPERIENCE page break all intact, byte-verified
+  from the archived deliverables.
 - Live on the dev instance (python.org/jobs, identity = company+title): run 1 catalogued the
   postings with deterministic `company|title` keys; re-run → **0 new / all refreshed** (dedupe);
   a narrowed query marked the absent ones **gone but kept**; widening back **revived them onto the

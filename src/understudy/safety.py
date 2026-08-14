@@ -394,6 +394,11 @@ def system_preamble(settings: Settings, task: Task, execute: bool = False) -> st
             "  - text:   {\"name\":\"notes.txt\",\"content\":\"…\"}  (the default)",
             "Spreadsheets use 'rows', documents use 'markdown', decks use 'slides'; the app",
             "makes the file.",
+            "  - a file you WROTE to ./out (document sandbox) — attach it VERBATIM, keeping its",
+            "    exact formatting: {\"name\":\"Resume.docx\",\"file\":\"resume.docx\"}. Add",
+            "    \"convert\":\"pdf\" to also send a faithful PDF the app renders from it. Use this",
+            "    to deliver a .docx you edited IN PLACE (e.g. a tailored resume) so its real",
+            "    fonts/layout are preserved — do NOT re-emit it as 'markdown', which loses them.",
         ]
     if resolve.self_edits_allowed(settings, task):
         lines += [

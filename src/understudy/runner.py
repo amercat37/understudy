@@ -265,7 +265,9 @@ def execute_run(
                 #     the prepared emails to _finish (sent outside the lock, locked to the
                 #     owner's own address).
                 if task.allow_private_email and result.emails:
-                    private_emails = _prepare_private_emails(settings, task, run, result.emails)
+                    private_emails = _prepare_private_emails(
+                        settings, task, run, result.emails,
+                        produced_files=result.produced_files)
 
                 # 5c. Retention: keep only the newest N produced files per task so the
                 #     DB (blobs included) + on-disk copies stay bounded (0 = keep all).
@@ -639,13 +641,22 @@ def _prune_deliverables(settings: Settings, task: Task) -> None:
                     pass
 
 
-def _prepare_private_emails(settings: Settings, task: Task, run: Run, emails: list) -> list:
-    """Render each agent-declared email's attachments into real files (xlsx/pdf/docx/
-    text via render.render_attachment), archive each as a deliverable so it's viewable
-    on the dashboard, and return prepared emails whose attachments are rendered
-    ``(filename, bytes, mimetype)`` tuples for _finish to send."""
+def _prepare_private_emails(settings: Settings, task: Task, run: Run, emails: list,
+                            produced_files: "list | None" = None) -> list:
+    """Render each agent-declared email's attachments into real files, archive each as a
+    deliverable so it's viewable on the dashboard, and return prepared emails whose
+    attachments are rendered ``(filename, bytes, mimetype)`` tuples for _finish to send.
+
+    An attachment can be one of:
+    * ``{"file": "<name>"}`` — attach a file the sandbox wrote to ./out verbatim (used to
+      deliver a resume the agent edited IN PLACE, preserving its exact Word formatting);
+      add ``"convert": "pdf"`` to render that .docx to a faithful PDF via LibreOffice.
+    * ``{"format"/"markdown"/"rows"/"content": …}`` — the text-native path, rendered by
+      `render.render_attachment` (unchanged, backward-compatible)."""
     import base64
 
+    produced = {f.get("name"): f.get("data", b"") for f in (produced_files or [])
+                if isinstance(f, dict) and f.get("name")}
     prepared = []
     for e in (emails or []):
         if not isinstance(e, dict):
@@ -654,7 +665,27 @@ def _prepare_private_emails(settings: Settings, task: Task, run: Run, emails: li
         for a in (e.get("attachments") or []):
             if not isinstance(a, dict):
                 continue
-            filename, data, mimetype = render.render_attachment(a)
+            src = a.get("file")
+            if src and src in produced:
+                raw = produced[src]
+                if str(a.get("convert", "")).lower() == "pdf":
+                    try:  # faithful docx -> PDF via LibreOffice
+                        data = render.docx_to_pdf(raw)
+                    except Exception:
+                        log.exception("docx->pdf failed task=%s file=%s", task.name, src)
+                        continue
+                    filename = render._with_ext(a.get("name") or src, "pdf")
+                    mimetype = render.PDF_MIME
+                    pages = render.pdf_page_count(data)
+                    if pages > 2 and "resume" in (a.get("name", "") + src).lower():
+                        log.warning("task=%s: tailored resume PDF is %d pages (>2) — %s",
+                                    task.name, pages, a.get("name") or src)
+                else:  # attach the produced file verbatim (e.g. the in-place-edited .docx)
+                    data = raw
+                    filename = a.get("name") or src
+                    mimetype = mimetypes.guess_type(filename)[0] or "application/octet-stream"
+            else:  # text-native path (markdown/rows/content) — unchanged
+                filename, data, mimetype = render.render_attachment(a)
             filename = notify._safe_filename(filename)
             rendered.append((filename, data, mimetype))
             if mimetype.startswith("text/"):

@@ -18,7 +18,9 @@ a preference — it was settled by what the platform actually permits:
   internet (verified: `URLError`) with zero added privileges. ⇒ the clean no-network jail is a
   **separate container**, not in-container namespaces.
 - **Doc tools already ship in the image** — `python-docx`, `openpyxl`, `Pillow`, `fpdf2`,
-  `python-pptx` all import offline (render.py deps). `pandoc` is absent (optional).
+  `python-pptx` all import offline (render.py deps), plus headless **LibreOffice Writer**
+  (offline `docx`→`pdf` render + page counting; see [DESIGN-inplace-documents](DESIGN-inplace-documents.md)).
+  `pandoc` is absent (optional).
 
 **Verdict: the compute jail must be a separate container (Option B).** We adopt B, but
 **additively** — the proven app+agent+browser path is untouched; we ADD a `compute` sidecar on

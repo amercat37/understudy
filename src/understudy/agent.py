@@ -345,6 +345,12 @@ def parse_result(returncode: int, stdout: str, stderr: str) -> AgentResult:
                     att["rows"] = a["rows"]
                 if isinstance(a.get("slides"), list):
                     att["slides"] = a["slides"]
+                # attach a file the sandbox wrote to ./out verbatim (preserves real
+                # Word formatting); "convert":"pdf" renders it to a faithful PDF.
+                if a.get("file"):
+                    att["file"] = str(a.get("file", "")).strip()
+                if a.get("convert"):
+                    att["convert"] = str(a.get("convert", "")).strip().lower()
                 atts.append(att)
             # Note: the recipient tag is NOT taken from the agent — the app routes every
             # delivery to the owner's own address (optionally +task.private_email_tag).

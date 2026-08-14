@@ -18,6 +18,14 @@ RUN apt-get update && apt-get install -y --no-install-recommends \
         xvfb x11vnc novnc websockify fluxbox \
     && rm -rf /var/lib/apt/lists/*
 
+# LibreOffice (headless Writer) — faithful .docx rendering in the air-gapped compute
+# sandbox: exact page counting (render→PDF→count) and .docx→PDF delivery, all offline.
+# Carlito/Liberation are metric-compatible substitutes for Calibri/Arial/Times so
+# documents (e.g. resumes) paginate and render the way Word lays them out.
+RUN apt-get update && apt-get install -y --no-install-recommends \
+        libreoffice-writer fonts-crosextra-carlito fonts-liberation \
+    && rm -rf /var/lib/apt/lists/*
+
 # The Claude Code CLI — the reasoning brain, run headless on your subscription.
 RUN npm install -g @anthropic-ai/claude-code@latest
 

@@ -136,3 +136,36 @@ def render_pptx(slides: list) -> bytes:
     buf = io.BytesIO()
     prs.save(buf)
     return buf.getvalue()
+
+
+PDF_MIME = "application/pdf"
+
+
+def docx_to_pdf(docx_bytes: bytes, timeout: int = 90) -> bytes:
+    """Render a .docx to PDF with headless LibreOffice — offline, laid out the way Word
+    lays it out (so a resume paginates faithfully). Returns PDF bytes; raises on failure.
+    A private per-call UserInstallation profile avoids clashes between concurrent runs."""
+    import os
+    import subprocess
+    import tempfile
+    with tempfile.TemporaryDirectory() as td:
+        src = os.path.join(td, "doc.docx")
+        with open(src, "wb") as f:
+            f.write(docx_bytes)
+        profile = "file://" + os.path.join(td, "loprofile")
+        subprocess.run(
+            ["soffice", "--headless", "--nologo", "--nofirststartwizard", "--norestore",
+             f"-env:UserInstallation={profile}", "--convert-to", "pdf", "--outdir", td, src],
+            check=True, timeout=timeout, capture_output=True)
+        out = os.path.join(td, "doc.pdf")
+        with open(out, "rb") as f:
+            return f.read()
+
+
+def pdf_page_count(pdf_bytes: bytes) -> int:
+    """Number of pages in a PDF (via pypdf); 0 if it can't be read."""
+    try:
+        from pypdf import PdfReader
+        return len(PdfReader(io.BytesIO(pdf_bytes)).pages)
+    except Exception:
+        return 0
