@@ -79,6 +79,31 @@ Path to the tool config that gives the agent its browser (see `.mcp.json`).
 
 ---
 
+## Observability (OpenTelemetry)
+
+Optional and **off by default** — telemetry is a complete no-op unless
+`UNDERSTUDY_OTEL_ENDPOINT` is set (and if the OTel libraries aren't installed, it stays a
+no-op), so it can never affect a run. When enabled, Understudy exports **one span per run**
+(structural metadata only — task, status, duration, cost, tokens; never prompt/JD/résumé
+content) and turns on **Claude Code's own telemetry** so the agent's timestamped event
+trail is captured — the last event before a stall pinpoints a hung run. Pair it with the
+`../monitoring` stack (OTel Collector → Tempo → Grafana), which redacts as a second line of
+defense.
+
+### `UNDERSTUDY_OTEL_ENDPOINT`
+The collector's **OTLP-HTTP** endpoint. Must be HTTP (`:4318`), **not gRPC** — Claude Code's
+Node exporter needs HTTP.
+- **Default:** empty (telemetry off)
+- **Example:** `http://otel-collector:4318`
+- **Override:** env only
+
+### `UNDERSTUDY_OTEL_SERVICE`
+`service.name` stamped on the exported spans/events.
+- **Default:** `understudy`
+- **Override:** env only
+
+---
+
 ## Slack notifications
 
 ### `SLACK_BOT_TOKEN`

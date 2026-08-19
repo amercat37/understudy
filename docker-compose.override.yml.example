@@ -22,6 +22,11 @@ services:
       UNDERSTUDY_BEHIND_PROXY: "true"                        # trust X-Forwarded-*; Secure cookies
       UNDERSTUDY_PROXY_HOPS: "2"                             # # of trusted proxies (e.g. CDN + Traefik = 2)
       # TZ / LOG_LEVEL / CLAUDE_MODEL are per-deployment runtime prefs — keep them in .env.
+      # ── Observability (OPTIONAL): export run telemetry to the ../monitoring stack ──
+      # Uncomment BOTH these and add `monitoring` to the networks list below (and declare
+      # it external at the bottom). HTTP endpoint, not gRPC. Empty/unset = telemetry off.
+      # UNDERSTUDY_OTEL_ENDPOINT: "http://otel-collector:4318"
+      # UNDERSTUDY_OTEL_SERVICE: "understudy"
 
     # ── Relocate host bind mounts (OPTIONAL) ─────────────────────────────────
     # Merge is by CONTAINER path, so these REPLACE the base `./data` and `./logs`
@@ -41,6 +46,7 @@ services:
       - external          # egress (outbound HTTPS, cert issuance, etc.)
       - compute_internal  # from the base file — reach the compute sidecar
       - proxy             # your reverse proxy routes to the app on this network
+    # - monitoring        # OPTIONAL — reach the OTel collector (../monitoring stack)
 
     # ── Ports ────────────────────────────────────────────────────────────────
     # For a proxy-only deploy you can drop published ports entirely (the proxy
@@ -72,3 +78,5 @@ networks:
     external: true
   proxy:
     external: true
+  # monitoring:          # OPTIONAL — the ../monitoring OTel stack (create: docker network create monitoring)
+  #   external: true

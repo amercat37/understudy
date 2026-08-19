@@ -119,3 +119,32 @@ def test_bad_cron_is_recorded_and_not_retried_every_cycle(settings):
     # attempted exactly once (recorded in state), not once per pass
     assert calls["n"] == 1
     assert state.get("bad") == "not a cron"
+
+
+def test_day_name_cron_fires_on_intended_weekdays():
+    """Regression guard: APScheduler's from_crontab reads a NUMERIC day-of-week as
+    0=Monday (not standard cron's 0=Sunday), which silently shifts weekday schedules by
+    a day. Alyssa's job tasks therefore use day NAMES, which resolve unambiguously.
+    This locks that in so the schedules can't drift again."""
+    import datetime
+    from apscheduler.triggers.cron import CronTrigger
+    try:
+        from zoneinfo import ZoneInfo
+        tz = ZoneInfo("America/New_York")
+    except Exception:
+        tz = None
+
+    def weekdays(cron, n=6):
+        t = CronTrigger.from_crontab(cron, timezone=tz)
+        out, prev = [], datetime.datetime(2026, 8, 1, 0, 0, tzinfo=tz)
+        for _ in range(n):
+            nxt = t.get_next_fire_time(None, prev)
+            out.append(nxt.strftime("%a"))
+            prev = nxt + datetime.timedelta(seconds=1)
+        return set(out)
+
+    # the day-NAME schedules we actually run resolve to the intended days:
+    assert weekdays("0 7 * * mon,thu") == {"Mon", "Thu"}
+    assert weekdays("0 7 * * tue,wed,fri") == {"Tue", "Wed", "Fri"}
+    # and the NUMERIC form is the buggy one we must NOT use (documents the gotcha):
+    assert weekdays("0 7 * * 1,4") != {"Mon", "Thu"}

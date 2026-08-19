@@ -43,6 +43,20 @@ tolerance, and hardening rounds.
   jobs and delivered a tailored resume + cover letter (`.docx`) per job to the owner's `+jobs`
   address.
 
+## Observability / OpenTelemetry (hermetic + verified live)
+- 6 hermetic tests: `tests/test_telemetry.py` (5) proves the feature is **inert by default**
+  (`agent_env` adds **zero** `OTEL_*`/`CLAUDE_CODE_ENABLE_TELEMETRY` vars unless configured),
+  that when configured it sets the right vars (HTTP not gRPC; `OTEL_LOG_USER_PROMPTS=0`), that
+  `emit_run` is a no-op with no endpoint and **best-effort** (never raises) on an unreachable
+  one, and that config reads the new env vars. `tests/test_scheduler.py` adds a **day-of-week
+  regression guard**: day *names* (`mon,thu` / `tue,wed,fri`) resolve to the intended weekdays,
+  and the *numeric* form is asserted NOT to (APScheduler's `from_crontab` reads numeric dow as
+  0=Monday, which silently shifts weekday schedules — hence names).
+- Verified live in a dev stack (Collector → Tempo → Grafana, `../monitoring`): understudy run
+  spans land in Tempo, Claude Code events (`api_request`, `mcp_server_connection`, …) land
+  redacted in the collector, and redaction (content keys deleted, values truncated to 256) was
+  confirmed on all paths. Full suite: **742 passed, no regressions.**
+
 ## Security & isolation (verified live, in-container)
 - Agent (pwuser) **cannot** read `data/.secret.key` / `understudy.db` / `backups/`; app (root) can.
 - Compute sandbox: **no internet egress**, **no `data/` access**.
