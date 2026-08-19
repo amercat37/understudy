@@ -158,6 +158,13 @@ pytest                  # run the full hermetic test suite
 or a real browser. A pre-push git hook runs it and blocks a failing push. Useful
 CLI verbs: `understudy run NAME`, `run-all`, `schedule`, `serve`, `mcp`, `status`.
 
+> ⚠️ **Scheduling gotcha — use day *names* for a weekday cron.** Understudy schedules via
+> APScheduler's `CronTrigger.from_crontab`, which reads a **numeric** day-of-week as
+> **0 = Monday** (not standard cron's 0 = Sunday). So `0 7 * * 1,4` does **not** mean
+> Mon/Thu — it fires **Tue/Fri**, a silent one-day shift. Write weekday schedules with
+> **names** instead — `0 7 * * mon,thu`, `0 7 * * tue,wed,fri` — which resolve
+> unambiguously. (Daily `* * *` schedules are unaffected.)
+
 ## License
 
 **PolyForm Noncommercial License 1.0.0** — free to use, modify, and share for any
