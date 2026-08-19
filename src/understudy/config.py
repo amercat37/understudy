@@ -105,6 +105,13 @@ class Settings:
     claude_oauth_token: str = ""  # CLAUDE_CODE_OAUTH_TOKEN — subscription auth
     claude_model: str = ""  # empty = Claude Code's default
     agent_timeout_s: int = 900  # long-horizon browser work can take minutes
+
+    # --- observability (OpenTelemetry) -----------------------------------
+    # When set (e.g. "http://otel-collector:4318"), Understudy exports a span per
+    # run to the collector AND enables Claude Code's own telemetry so a hung run's
+    # last action is captured. Empty (default) = telemetry fully off / no-op.
+    otel_endpoint: str = ""
+    otel_service_name: str = "understudy"
     suggest_timeout_s: int = 120  # the prompt coach is a quick text-only call
     mcp_config: Path = Path(".mcp.json")
 
@@ -221,6 +228,8 @@ class Settings:
             claude_oauth_token=_env("CLAUDE_CODE_OAUTH_TOKEN"),
             claude_model=_env("CLAUDE_MODEL"),
             agent_timeout_s=_env_int("AGENT_TIMEOUT_S", 900, minimum=1),
+            otel_endpoint=_env("UNDERSTUDY_OTEL_ENDPOINT", ""),
+            otel_service_name=_env("UNDERSTUDY_OTEL_SERVICE", "understudy"),
             suggest_timeout_s=_env_int("SUGGEST_TIMEOUT_S", 120, minimum=1),
             mcp_config=Path(_env("MCP_CONFIG", ".mcp.json")),
             agent_uid=_env_int("UNDERSTUDY_AGENT_UID", 0, minimum=0),

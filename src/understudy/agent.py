@@ -502,4 +502,21 @@ def agent_env(settings: Settings, base_env: dict) -> dict:
         env["XDG_CACHE_HOME"] = f"{home}/.cache"
         env["XDG_CONFIG_HOME"] = f"{home}/.config"
         env["npm_config_cache"] = f"{home}/.npm"
+    # Observability: when an OTel endpoint is configured, turn on Claude Code's own
+    # telemetry so the agent's tool calls / API requests stream to the collector — the
+    # timestamped event trail whose last entry pinpoints a hung run. No-op otherwise.
+    otel = (getattr(settings, "otel_endpoint", "") or "").strip()
+    if otel:
+        env["CLAUDE_CODE_ENABLE_TELEMETRY"] = "1"
+        env["OTEL_EXPORTER_OTLP_ENDPOINT"] = otel   # e.g. http://otel-collector:4318
+        env["OTEL_EXPORTER_OTLP_PROTOCOL"] = "http/protobuf"  # Claude Code's Node exporter needs HTTP, not gRPC
+        env["OTEL_METRICS_EXPORTER"] = "otlp"
+        env["OTEL_LOGS_EXPORTER"] = "otlp"
+        env["OTEL_SERVICE_NAME"] = f"{getattr(settings, 'otel_service_name', 'understudy')}-agent"
+        # Privacy: do NOT include user-prompt content in the exported events (the
+        # collector also redacts, but keep it out at the source too).
+        env["OTEL_LOG_USER_PROMPTS"] = "0"
+        # Flush promptly so a run that stalls has already exported its last events.
+        env["OTEL_METRIC_EXPORT_INTERVAL"] = "10000"
+        env["OTEL_LOGS_EXPORT_INTERVAL"] = "5000"
     return env

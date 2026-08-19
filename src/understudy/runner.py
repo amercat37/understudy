@@ -20,7 +20,7 @@ import time
 import uuid
 
 from . import agent as agent_mod
-from . import appconfig, catalog, db, ledger, mcp_runtime, notify, render, resolve, sessions
+from . import appconfig, catalog, db, ledger, mcp_runtime, notify, render, resolve, sessions, telemetry
 from .config import Settings
 from .email_notify import make_email
 from .logging_setup import bind_run, get_logger, unbind_run
@@ -736,6 +736,21 @@ def _finish(settings: Settings, task: Task, run: Run, started: float,
     log.info("RUN END task=%s run=%s status=%s new=%d dur=%.1fs cost=$%.4f",
              task.name, run.run_id, run.status.value, run.new_findings,
              run.duration_s, run.cost_usd)
+    # Observability (no-op unless UNDERSTUDY_OTEL_ENDPOINT is set): one span per run,
+    # structural metadata only. Fires here so it captures normal, errored, AND
+    # timed-out runs (all converge on _finish).
+    telemetry.emit_run(
+        settings, name="understudy.run", start_monotonic=started,
+        attributes={
+            "task.name": task.name,
+            "task.mode": task.mode.value,
+            "run.id": run.run_id,
+            "run.status": run.status.value,
+            "run.duration_s": run.duration_s,
+            "run.cost_usd": run.cost_usd,
+            "run.new_findings": run.new_findings,
+            "run.error": (run.error or "")[:200],
+        })
     # Apply this task's email policy: whether it emails at all (per-task inherit/
     # always/never over the global toggle). Run notifications go to the plain base
     # address (no plus-tag — they're just a "here's what happened" ping, like Slack).
