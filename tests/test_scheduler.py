@@ -124,7 +124,7 @@ def test_bad_cron_is_recorded_and_not_retried_every_cycle(settings):
 def test_day_name_cron_fires_on_intended_weekdays():
     """Regression guard: APScheduler's from_crontab reads a NUMERIC day-of-week as
     0=Monday (not standard cron's 0=Sunday), which silently shifts weekday schedules by
-    a day. Alyssa's job tasks therefore use day NAMES, which resolve unambiguously.
+    a day. Weekday task schedules therefore use day NAMES, which resolve unambiguously.
     This locks that in so the schedules can't drift again."""
     import datetime
     from apscheduler.triggers.cron import CronTrigger

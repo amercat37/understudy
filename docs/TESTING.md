@@ -54,8 +54,12 @@ tolerance, and hardening rounds.
   0=Monday, which silently shifts weekday schedules — hence names).
 - Verified live in a dev stack (Collector → Tempo → Grafana, `../monitoring`): understudy run
   spans land in Tempo, Claude Code events (`api_request`, `mcp_server_connection`, …) land
-  redacted in the collector, and redaction (content keys deleted, values truncated to 256) was
-  confirmed on all paths. Full suite: **742 passed, no regressions.**
+  redacted in the collector, and redaction (content keys deleted, values truncated to 512) was
+  confirmed on all paths — edge-tested: a 300-char value survives intact, a 700-char value caps
+  at exactly 512, and a sensitive `prompt` key is dropped. Grafana is bound to `127.0.0.1:3000`
+  only (reachable via SSH tunnel, refused on the LAN IP); monitoring volume dirs are chowned to
+  each container's uid at `0750`. Full suite: **742 passed, no regressions** (on a host without
+  LibreOffice, the 3 `soffice` docx→pdf tests skip-fail; they pass in the container).
 
 ## Security & isolation (verified live, in-container)
 - Agent (pwuser) **cannot** read `data/.secret.key` / `understudy.db` / `backups/`; app (root) can.
