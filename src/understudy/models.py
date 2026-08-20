@@ -107,6 +107,11 @@ class Task:
     # detection or alerts.
     catalog: bool = False
     catalog_identity: list[str] = field(default_factory=list)
+    # Per-task wall-clock budget for the agent subprocess, in seconds. None inherits
+    # the global default (Settings.agent_timeout_s). Raise it for heavy tasks (e.g. a
+    # multi-search job hunt that reads many full listings) whose honest work exceeds the
+    # global cap and would otherwise be killed mid-run.
+    agent_timeout_s: Optional[int] = None
     id: Optional[int] = None
     prompt_version: int = 1
     created_at: str = field(default_factory=now_utc)

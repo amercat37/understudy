@@ -350,6 +350,32 @@ def test_new_task_blank_limit_inherits(client, settings):
     assert db.get_task(settings.db_path, "adaptive2").max_self_edits_per_day is None
 
 
+# --- per-task time budget -----------------------------------------------
+def test_new_task_saves_agent_timeout(client, settings):
+    client.post("/task/new", data={
+        "name": "heavy", "prompt": "hunt", "schedule": "0 7 * * mon", "mode": "read",
+        "agent_timeout_s": "1800",
+    })
+    assert db.get_task(settings.db_path, "heavy").agent_timeout_s == 1800
+
+
+def test_new_task_blank_timeout_inherits(client, settings):
+    client.post("/task/new", data={
+        "name": "light", "prompt": "watch", "schedule": "0 * * * *", "mode": "read",
+        "agent_timeout_s": "",
+    })
+    assert db.get_task(settings.db_path, "light").agent_timeout_s is None
+
+
+def test_new_task_rejects_out_of_range_timeout(client, settings):
+    for bad in ("5", "99999", "-1", "notanumber"):
+        client.post("/task/new", data={
+            "name": "bad", "prompt": "watch", "schedule": "0 * * * *", "mode": "read",
+            "agent_timeout_s": bad,
+        })
+        assert db.get_task(settings.db_path, "bad") is None, f"{bad!r} should be rejected"
+
+
 def test_approve_action_is_decision_only_no_run(app, client, settings, synced_task):
     """Approve just marks APPROVED — it must NOT kick a run (decouple from execution)."""
     from understudy.models import PendingAction, PendingActionStatus

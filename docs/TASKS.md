@@ -14,6 +14,7 @@ When you click **+ New task** you fill in:
 | **Name** | Unique id; also the scheduler job id. Can't change after creation. |
 | **Site label** | Human label for the target (e.g. `ebay`); drives session-health tracking. |
 | **Schedule** | 5-field cron (`min hour day month weekday`). |
+| **Time budget** | Seconds the agent may run before it's stopped. Blank = the global `AGENT_TIMEOUT_S` default (900s). Raise it (up to 7200) for heavy tasks that legitimately need longer — e.g. a job hunt that runs many searches and opens each listing; if such a run is killed at the default, it delivers nothing. |
 | **Safety mode** | `read` (default) or `write` — write tasks are gated (see below). |
 | **Prompt** | What you want done — it runs read-only and reports; it doesn't act. |
 
@@ -28,10 +29,15 @@ Nothing is applied unless you accept it.
 | Every hour, on the hour | `0 * * * *` |
 | Every 30 minutes | `*/30 * * * *` |
 | 8am and 8pm daily | `0 8,20 * * *` |
-| Weekdays at 9am | `0 9 * * 1-5` |
+| Weekdays at 9am | `0 9 * * mon-fri` |
 | Once a day at 7:15am | `15 7 * * *` |
 
 Times use the container's `TZ` (default `America/New_York`).
+
+> ⚠️ **Use day *names* for weekday schedules.** APScheduler reads a **numeric**
+> day-of-week as **0 = Monday** (not standard cron's 0 = Sunday), so `* * * * 1-5`
+> is Tue–Sat and `* * * * 1,4` is Tue/Fri — a silent one-day shift. Write
+> `mon-fri`, `mon,thu`, etc. instead; names resolve unambiguously.
 
 ## Writing a good prompt
 

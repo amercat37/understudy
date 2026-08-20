@@ -332,6 +332,8 @@ _MIGRATIONS = [
      "ALTER TABLE tasks ADD COLUMN catalog INTEGER NOT NULL DEFAULT 0"),
     ("tasks", "catalog_identity",
      "ALTER TABLE tasks ADD COLUMN catalog_identity TEXT NOT NULL DEFAULT ''"),
+    ("tasks", "agent_timeout_s",
+     "ALTER TABLE tasks ADD COLUMN agent_timeout_s INTEGER"),   # NULL = inherit global
     ("assets", "content_type",
      "ALTER TABLE assets ADD COLUMN content_type TEXT NOT NULL DEFAULT 'text/plain'"),
     ("assets", "blob",
@@ -418,6 +420,7 @@ def _row_to_task(r: sqlite3.Row) -> Task:
         catalog=bool(r["catalog"] if "catalog" in r.keys() else 0),
         catalog_identity=([f for f in r["catalog_identity"].split(",") if f]
                           if "catalog_identity" in r.keys() and r["catalog_identity"] else []),
+        agent_timeout_s=(r["agent_timeout_s"] if "agent_timeout_s" in r.keys() else None),
         prompt_version=r["prompt_version"],
         created_at=r["created_at"],
         updated_at=r["updated_at"],
@@ -440,13 +443,13 @@ def upsert_task(db_path: Path, task: Task) -> int:
                 """INSERT INTO tasks(name, prompt, schedule, mode, capabilities,
                                      enabled, allow_self_edits, max_self_edits_per_day,
                                      private_email_tag, email_mode, allow_private_email,
-                                     tracked_fields, catalog, catalog_identity,
+                                     tracked_fields, catalog, catalog_identity, agent_timeout_s,
                                      prompt_version, created_at, updated_at)
-                   VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)""",
+                   VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)""",
                 (task.name, task.prompt, task.schedule, task.mode.value, caps,
                  int(task.enabled), int(task.allow_self_edits), task.max_self_edits_per_day,
                  task.private_email_tag, task.email_mode, int(task.allow_private_email),
-                 tracked, int(task.catalog), cat_identity,
+                 tracked, int(task.catalog), cat_identity, task.agent_timeout_s,
                  1, task.created_at, task.updated_at),
             )
             task_id = cur.lastrowid
@@ -470,12 +473,12 @@ def upsert_task(db_path: Path, task: Task) -> int:
             """UPDATE tasks SET prompt=?, schedule=?, mode=?, capabilities=?,
                                 enabled=?, allow_self_edits=?, max_self_edits_per_day=?,
                                 private_email_tag=?, email_mode=?, allow_private_email=?,
-                                tracked_fields=?, catalog=?, catalog_identity=?,
+                                tracked_fields=?, catalog=?, catalog_identity=?, agent_timeout_s=?,
                                 prompt_version=?, updated_at=? WHERE id=?""",
             (task.prompt, task.schedule, task.mode.value, caps,
              int(task.enabled), int(task.allow_self_edits), task.max_self_edits_per_day,
              task.private_email_tag, task.email_mode, int(task.allow_private_email),
-             tracked, int(task.catalog), cat_identity,
+             tracked, int(task.catalog), cat_identity, task.agent_timeout_s,
              version, now_utc(), task_id),
         )
         return task_id

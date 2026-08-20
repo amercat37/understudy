@@ -108,6 +108,11 @@
              placeholder="0 * * * *">
       <p class="hint">e.g. <span class="mono">0 * * * *</span> = hourly · <span class="mono">*/15 * * * *</span> = every 15 min · <span class="mono">0 9 * * *</span> = 9am daily</p>
 
+      <label for="agent_timeout_s">Time budget <span class="muted" style="text-transform:none">(seconds per run — blank = use the global default)</span></label>
+      <input id="agent_timeout_s" type="text" name="agent_timeout_s"
+             value="{{ form.agent_timeout_s if form.agent_timeout_s is not none else '' }}" placeholder="inherit global default">
+      <p class="hint">How long the agent may run before it's stopped. Raise it for heavy tasks (e.g. a multi-search job hunt that opens many listings) that legitimately need longer. Range 30–7200.</p>
+
       <label for="mode">Safety mode for this task</label>
       <select id="mode" name="mode">
         <option value="read" {{ 'selected' if (form.mode or 'read')=='read' }}>read — observe &amp; report only (recommended)</option>

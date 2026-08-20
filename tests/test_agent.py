@@ -263,6 +263,55 @@ def test_run_agent_with_fake_cli(settings, sample_task):
     assert res.changes == ["New: X"] and len(res.state) == 1
 
 
+def test_per_task_timeout_overrides_global(settings, sample_task):
+    """A task's agent_timeout_s wins over the global default."""
+    import dataclasses
+    seen = {}
+    def fake_cli(argv, env, timeout):
+        seen["timeout"] = timeout
+        return 0, _wrapped('{"outcome":"no_change","summary":"ok"}'), ""
+
+    heavy = dataclasses.replace(sample_task, agent_timeout_s=1800)
+    run_agent(settings, heavy, {}, run_cli=fake_cli)
+    assert seen["timeout"] == 1800
+    assert settings.agent_timeout_s != 1800  # proves it wasn't just the global value
+
+
+def test_none_timeout_inherits_global(settings, sample_task):
+    """agent_timeout_s=None (the common case) uses Settings.agent_timeout_s."""
+    seen = {}
+    def fake_cli(argv, env, timeout):
+        seen["timeout"] = timeout
+        return 0, _wrapped('{"outcome":"no_change","summary":"ok"}'), ""
+
+    assert sample_task.agent_timeout_s is None
+    run_agent(settings, sample_task, {}, run_cli=fake_cli)
+    assert seen["timeout"] == settings.agent_timeout_s
+
+
+def test_timeout_returns_error_with_partial_breadcrumb(settings, sample_task):
+    """On timeout the run errors, and the agent's last output before the kill rides
+    the error so a killed run isn't a blank mystery."""
+    import subprocess
+    def fake_cli(argv, env, timeout):
+        raise subprocess.TimeoutExpired(
+            argv, timeout, output="…searching LinkedIn: Process Automation Analyst (page 2)")
+
+    res = run_agent(settings, sample_task, {}, run_cli=fake_cli)
+    assert res.status == "error"
+    assert f"timeout after {settings.agent_timeout_s}s" in res.error
+    assert "Process Automation Analyst" in res.error  # the breadcrumb survived
+
+
+def test_default_run_cli_attaches_partial_output_on_timeout():
+    """_default_run_cli group-kills on timeout AND recovers the partial stdout,
+    re-raising TimeoutExpired with it attached (edge: real child process)."""
+    import subprocess, pytest
+    with pytest.raises(subprocess.TimeoutExpired) as ei:
+        agent._default_run_cli(["sh", "-c", "echo BREADCRUMB; sleep 30"], {}, timeout=2)
+    assert "BREADCRUMB" in (ei.value.output or "")
+
+
 def test_finish_log_carries_reason_on_could_not_check(settings, sample_task, caplog):
     """A non-clean run must log WHY, so a pasted log is self-diagnosing: the note
     (the reason it couldn't check) rides the 'agent finished' line as detail=."""

@@ -118,8 +118,10 @@ def _default_run_cli(argv: list[str], env: dict, timeout: int, *,
             os.killpg(os.getpgid(proc.pid), signal.SIGKILL)  # whole tree, incl. Chromium
         except (ProcessLookupError, PermissionError):  # pragma: no cover - already gone
             proc.kill()
-        proc.communicate()  # reap; don't leave a zombie
-        raise
+        out, err = proc.communicate()  # reap (no zombie) AND recover the partial output
+        # Re-raise WITH the partial output attached so the caller can log a breadcrumb
+        # (the last thing the agent did before it stalled), instead of a blank timeout.
+        raise subprocess.TimeoutExpired(argv, timeout, output=out, stderr=err)
 
 
 def _make_agent_workspace(settings: Settings) -> Path:
@@ -452,11 +454,21 @@ def run_agent(settings: Settings, task: Task, env: dict, run_cli: RunCli = _defa
         if stage_files or collect_outputs:
             _stage_inputs(workspace, stage_files, settings)
     produced: list = []
+    # Per-task budget wins over the global default; None (the common case) inherits it.
+    timeout_s = task.agent_timeout_s or settings.agent_timeout_s
     try:
-        rc, out, err = run_cli(argv, env, settings.agent_timeout_s, **popen_extra)
-    except subprocess.TimeoutExpired:
-        log.error("agent timed out after %ss for task=%s", settings.agent_timeout_s, task.name)
-        return AgentResult(status="error", error=f"timeout after {settings.agent_timeout_s}s")
+        rc, out, err = run_cli(argv, env, timeout_s, **popen_extra)
+    except subprocess.TimeoutExpired as exc:
+        # Capture the agent's last output before the kill so a timed-out run leaves a
+        # breadcrumb (which search/site it was on) instead of a blank error.
+        partial = (exc.output or "") if isinstance(getattr(exc, "output", None), str) else ""
+        tail = partial.strip()[-300:]
+        log.error("agent timed out after %ss for task=%s%s", timeout_s, task.name,
+                  (" last-output=%r" % tail if tail else ""))
+        err_msg = f"timeout after {timeout_s}s"
+        if tail:
+            err_msg += f" (last output: …{tail})"
+        return AgentResult(status="error", error=err_msg)
     except FileNotFoundError:
         return AgentResult(status="error",
                            error=f"claude binary not found: {settings.claude_bin!r}")

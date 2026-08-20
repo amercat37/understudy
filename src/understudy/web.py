@@ -1280,6 +1280,18 @@ def _task_from_form(form, existing: Task | None = None) -> "tuple[Task | None, s
     # only, so it can't affect the outside world. Opt-in in any mode, its own checkbox.
     if form.get("documents") and "documents" not in capabilities:
         capabilities.append("documents")
+    # Per-task agent wall-clock budget (seconds). Blank = inherit the global default.
+    # Bounded to a sane window so a typo can't wedge a run open for hours or kill it instantly.
+    timeout_raw = (form.get("agent_timeout_s") or "").strip()
+    if timeout_raw == "":
+        agent_timeout_s = None
+    else:
+        try:
+            agent_timeout_s = int(timeout_raw)
+        except ValueError:
+            return None, "Agent timeout must be a whole number of seconds (or blank to inherit)."
+        if not (30 <= agent_timeout_s <= 7200):
+            return None, "Agent timeout must be between 30 and 7200 seconds (or blank to inherit)."
     task = Task(
         name=name, prompt=prompt, schedule=schedule, mode=mode,
         capabilities=capabilities,
@@ -1292,6 +1304,7 @@ def _task_from_form(form, existing: Task | None = None) -> "tuple[Task | None, s
         tracked_fields=tracked_fields,
         catalog=catalog,
         catalog_identity=catalog_identity,
+        agent_timeout_s=agent_timeout_s,
         id=(existing.id if existing else None),
     )
     return task, ""
@@ -1309,7 +1322,9 @@ def _task_to_form(task: Task) -> dict:
             "catalog": task.catalog,
             "catalog_identity": list(task.catalog_identity),
             "max_self_edits_per_day": ("" if task.max_self_edits_per_day is None
-                                       else task.max_self_edits_per_day)}
+                                       else task.max_self_edits_per_day),
+            "agent_timeout_s": ("" if task.agent_timeout_s is None
+                                else task.agent_timeout_s)}
 
 
 def _secret_value_from_form(kind: str, form) -> "tuple[dict | None, dict]":

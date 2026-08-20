@@ -63,9 +63,12 @@ Path to the Claude Code CLI binary.
 - **Override:** env only
 
 ### `AGENT_TIMEOUT_S`
-Hard limit, in seconds, for one task run. Long browser work can take minutes.
+Hard limit, in seconds, for one task run (total wall-clock — the agent subprocess and
+its whole browser tree are killed when it's reached). Long browser work can take minutes.
+This is the **global default**; a task may override it with its own **Time budget** field
+(dashboard → task form) when its honest work runs longer — see [TASKS.md](TASKS.md).
 - **Default:** `900`
-- **Override:** env only
+- **Override:** env, or per task (`agent_timeout_s`, which wins when set)
 
 ### `SUGGEST_TIMEOUT_S`
 Timeout for the prompt coach (the "✨ Ask Claude to improve this" call).
