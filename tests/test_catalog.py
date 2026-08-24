@@ -513,3 +513,80 @@ def test_catalog_retention_config_default_and_override(settings):
     assert appconfig.catalog_retention_days(settings.db_path, settings) == 90
     appconfig.set_catalog_retention_days(settings.db_path, 120)
     assert appconfig.catalog_retention_days(settings.db_path, settings) == 120
+
+
+# ------------------------------------------- dedup feed-back (_catalog_context) ----
+# The catalog is now READ back into the run context so a task never re-surfaces an
+# item it has already shown. These cover the formatter + the runner wiring.
+from understudy.runner import _catalog_context
+
+
+def test_catalog_context_lists_shown_items(settings, identity_task):
+    catalog.save_catalog(settings.db_path, identity_task.id,
+                         [_item("k1", title="Staff SRE", company="Acme"),
+                          _item("k2", title="Platform Eng", company="Globex")],
+                         identity_fields=identity_task.catalog_identity)
+    ctx = _catalog_context(settings, identity_task)
+    assert "ALREADY SHOWN" in ctx
+    assert "Staff SRE @ Acme" in ctx
+    assert "Platform Eng @ Globex" in ctx
+
+
+def test_catalog_context_empty_when_catalog_off(settings, synced_task):
+    assert _catalog_context(settings, synced_task) == ""
+
+
+def test_catalog_context_empty_when_no_items(settings, catalog_task):
+    assert _catalog_context(settings, catalog_task) == ""
+
+
+def test_catalog_context_item_without_company(settings, catalog_task):
+    catalog.save_catalog(settings.db_path, catalog_task.id,
+                         [_item("k1", title="DevOps Engineer")])  # no company attribute
+    ctx = _catalog_context(settings, catalog_task)
+    assert "DevOps Engineer" in ctx
+    assert "DevOps Engineer @" not in ctx        # no trailing "@ <company>"
+
+
+def test_catalog_context_includes_gone_items(settings, catalog_task):
+    # once shown, never re-shown — even after the item drops off the live search.
+    catalog.save_catalog(settings.db_path, catalog_task.id, [_item("k1", title="Gone Role")])
+    catalog.save_catalog(settings.db_path, catalog_task.id, [])   # k1 → gone (kept)
+    ctx = _catalog_context(settings, catalog_task)
+    assert "Gone Role" in ctx
+
+
+def test_catalog_context_caps_long_list_and_notes_it(settings, catalog_task):
+    catalog.save_catalog(settings.db_path, catalog_task.id,
+                         [_item(f"k{i}", title=f"Role {i}", company="Co") for i in range(305)])
+    ctx = _catalog_context(settings, catalog_task)
+    assert ctx.count("- Role") == 300           # capped
+    assert "most-recent shown" in ctx           # truncation disclosed, not silent
+
+
+def test_run_feeds_catalog_exclusion_to_agent(settings, identity_task):
+    """End-to-end wiring: after a run catalogs an item, the NEXT run's agent prompt
+    carries the 'already shown' exclusion for it."""
+    slack, _ = _slack(settings)
+    inner = ('{"outcome":"changes","summary":"1","changes":["New: Staff SRE at Acme"],'
+             '"state":[{"key":"acme|staff sre","title":"Staff SRE","url":"http://a",'
+             '"attributes":{"company":"Acme","source":"linkedin"}}]}')
+    run_task(settings, identity_task, run_cli=_cli_with(inner), slack=slack)   # run 1: catalogs it
+    seen = {}
+    def cap_cli(argv, env, timeout):
+        seen["argv"] = " ".join(argv)
+        return 0, _wrapped('{"outcome":"no_change","summary":"ok"}'), ""
+    run_task(settings, identity_task, run_cli=cap_cli, slack=slack)            # run 2: capture prompt
+    assert "ALREADY SHOWN" in seen["argv"]
+    assert "Staff SRE @ Acme" in seen["argv"]
+
+
+def test_run_no_catalog_context_when_disabled(settings, synced_task):
+    """A non-catalog task's prompt never carries the exclusion block."""
+    slack, _ = _slack(settings)
+    seen = {}
+    def cap_cli(argv, env, timeout):
+        seen["argv"] = " ".join(argv)
+        return 0, _wrapped('{"outcome":"no_change","summary":"ok"}'), ""
+    run_task(settings, synced_task, run_cli=cap_cli, slack=slack)
+    assert "ALREADY SHOWN" not in seen["argv"]

@@ -127,7 +127,8 @@ def execute_run(
         #      servers are wired with fresh auth. Notifications (_finish) run OUTSIDE
         #      the lock — no network I/O is ever held under it.
         env = agent_mod.agent_env(settings, dict(os.environ))
-        extra = _asset_context(settings, task) + _memory_context(settings, task)
+        extra = (_asset_context(settings, task) + _memory_context(settings, task)
+                 + _catalog_context(settings, task))
         if not run_approved:
             # Plan pass: introspect bound write servers so the agent can propose using them.
             extra += _write_mcp_introspection(settings, task)
@@ -533,6 +534,42 @@ def _memory_context(settings: Settings, task: Task) -> str:
         if attrs:
             line += f" | {attrs}"
         lines.append(line)
+    return "\n".join(lines) + "\n"
+
+
+# Cap the "already shown" list fed back into the prompt so a long-running search
+# can't bloat context unbounded. Rows are most-recently-seen first, so the cap keeps
+# the items most likely to re-surface; anything past it may eventually re-appear
+# (the same trade-off the catalog's own retention already makes).
+_CATALOG_CONTEXT_CAP = 300
+
+
+def _catalog_context(settings: Settings, task: Task) -> str:
+    """When the task keeps a durable catalog, feed back everything it has EVER
+    surfaced so the agent never re-shows an item. This is the CUMULATIVE "already
+    shown" set (active AND gone), distinct from `_memory_context` above, which is
+    only the last run's snapshot. Empty unless the task opts into the catalog. Pure
+    read of an existing sidecar — it never writes and never affects run status."""
+    if not task.id or not getattr(task, "catalog", False):
+        return ""
+    items = db.list_catalog_items(settings.db_path, task.id, limit=_CATALOG_CONTEXT_CAP + 1)
+    if not items:
+        return ""
+    truncated = len(items) > _CATALOG_CONTEXT_CAP
+    items = items[:_CATALOG_CONTEXT_CAP]
+    lines = [
+        "ALREADY SHOWN ON A PREVIOUS RUN (this task's durable catalog). Do NOT surface, "
+        "re-report, or re-select ANY of these again — return only genuinely NEW items. A "
+        "different item at the same company/source IS allowed: match on the whole "
+        "title + company together, never the company alone.",
+    ]
+    for it in items:
+        company = it.fields.get("company") or it.fields.get("Company") or ""
+        line = f"- {it.title or '(no title)'}" + (f" @ {company}" if company else "")
+        lines.append(line)
+    if truncated:
+        lines.append(f"(…{_CATALOG_CONTEXT_CAP} most-recent shown; older items omitted "
+                     "and may re-appear — that's expected.)")
     return "\n".join(lines) + "\n"
 
 
