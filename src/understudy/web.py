@@ -1247,6 +1247,9 @@ def _task_from_form(form, existing: Task | None = None) -> "tuple[Task | None, s
     email_mode = form.get("email_mode", "inherit")
     if email_mode not in ("inherit", "always", "never"):
         email_mode = "inherit"
+    slack_mode = form.get("slack_mode", "inherit")
+    if slack_mode not in ("inherit", "never"):
+        slack_mode = "inherit"
     # Attribute names to journal over time (sanitized to safe field chars; deduped,
     # order preserved). Empty = history off for this task.
     tracked_fields = []
@@ -1300,6 +1303,7 @@ def _task_from_form(form, existing: Task | None = None) -> "tuple[Task | None, s
         max_self_edits_per_day=max_self_edits,
         private_email_tag=private_email_tag,
         email_mode=email_mode,
+        slack_mode=slack_mode,
         allow_private_email=bool(form.get("allow_private_email")),
         tracked_fields=tracked_fields,
         catalog=catalog,
@@ -1317,6 +1321,7 @@ def _task_to_form(task: Task) -> dict:
             "allow_self_edits": task.allow_self_edits,
             "private_email_tag": task.private_email_tag,
             "email_mode": task.email_mode,
+            "slack_mode": task.slack_mode,
             "allow_private_email": task.allow_private_email,
             "tracked_fields": ", ".join(task.tracked_fields),
             "catalog": task.catalog,

@@ -82,6 +82,11 @@ class Task:
     # global switch is off, as long as SMTP is configured), 'never' (stay silent even
     # when the global switch is on). Email always goes only to your own address.
     email_mode: str = "inherit"   # inherit | always | never
+    # Whether this task's routine CHANGE/deliverable pings go to Slack: 'inherit'
+    # (default — Slack them when Slack is configured) or 'never' (mute the routine
+    # pings; email still gets them). Error/needs-login alerts and action approvals are
+    # NOT affected — Slack stays the "something needs you" channel regardless.
+    slack_mode: str = "inherit"   # inherit | never
     # "Send Private Emails" connector: when on, this task may DELIVER documents it
     # produces to the owner by emitting an `emails` array (subject/body/attachments),
     # sent by the app to the owner's own address — tagged with `private_email_tag`

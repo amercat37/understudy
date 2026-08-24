@@ -26,6 +26,16 @@
         <em>Send email notifications</em> switch (Settings → Email) is the default; choose <strong>Always</strong>
         to email this one even when that switch is off (you still need the address + Gmail app password filled in).</p>
 
+      <label for="slack_mode">Slack for this job</label>
+      <select id="slack_mode" name="slack_mode">
+        {% set sm = form.slack_mode or 'inherit' %}
+        <option value="inherit" {{ 'selected' if sm == 'inherit' }}>Follow the global Slack setting</option>
+        <option value="never" {{ 'selected' if sm == 'never' }}>Never Slack the routine "what changed" ping for this job</option>
+      </select>
+      <p class="hint">Mutes only the routine change/deliverable ping on Slack (email still gets it). Error and
+        re-login alerts, and any action approvals, still come through on Slack — this only quiets the noise, not
+        the "something needs you" messages.</p>
+
       {% set email_ready = cfg.email_configured %}
       <label style="text-transform:none;font-family:inherit;font-size:14px;color:var(--ink);display:flex;align-items:center;gap:8px;margin-top:16px;{{ 'opacity:.55' if not email_ready }}">
         <input type="checkbox" name="allow_private_email" style="width:auto"

@@ -376,6 +376,25 @@ def test_new_task_rejects_out_of_range_timeout(client, settings):
         assert db.get_task(settings.db_path, "bad") is None, f"{bad!r} should be rejected"
 
 
+# --- per-task Slack mute --------------------------------------------------
+def test_new_task_saves_slack_mode_never(client, settings):
+    client.post("/task/new", data={
+        "name": "quiet", "prompt": "watch", "schedule": "0 * * * *", "mode": "read",
+        "slack_mode": "never",
+    })
+    assert db.get_task(settings.db_path, "quiet").slack_mode == "never"
+
+
+def test_new_task_slack_mode_defaults_and_sanitizes(client, settings):
+    client.post("/task/new", data={  # omitted → inherit
+        "name": "d1", "prompt": "watch", "schedule": "0 * * * *", "mode": "read"})
+    assert db.get_task(settings.db_path, "d1").slack_mode == "inherit"
+    client.post("/task/new", data={  # garbage → inherit
+        "name": "d2", "prompt": "watch", "schedule": "0 * * * *", "mode": "read",
+        "slack_mode": "bogus"})
+    assert db.get_task(settings.db_path, "d2").slack_mode == "inherit"
+
+
 def test_approve_action_is_decision_only_no_run(app, client, settings, synced_task):
     """Approve just marks APPROVED — it must NOT kick a run (decouple from execution)."""
     from understudy.models import PendingAction, PendingActionStatus

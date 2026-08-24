@@ -41,6 +41,15 @@ def email_enabled_for_task(settings: Settings, task) -> bool:
     return email_config(settings)["enabled"]
 
 
+def slack_enabled_for_task(settings: Settings, task) -> bool:
+    """Whether a task's routine CHANGE/deliverable pings go to Slack, honoring its
+    per-task `slack_mode`: 'never' → no (email still gets them; and error/needs-login
+    alerts + action approvals are unaffected — those are handled separately). 'inherit'
+    (default) → yes, when Slack is configured (the caller already holds the client)."""
+    mode = (getattr(task, "slack_mode", "inherit") or "inherit").lower()
+    return mode != "never"
+
+
 def email_recipient(settings: Settings, email_tag: str = "") -> str:
     """Effective owner recipient: the configured base address, or its Gmail plus-variant
     ``<local>+<tag>@<domain>`` when a tag is given (used by the Send Private Emails

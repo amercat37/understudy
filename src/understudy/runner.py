@@ -816,8 +816,12 @@ def _finish(settings: Settings, task: Task, run: Run, started: float,
         except Exception:
             log.exception("failed to send Slack notification for run=%s", run.run_id)
     # The agent's change lines + deliverables → Slack + email (both "notify me" only).
+    # Honor the per-task Slack policy: slack_mode='never' mutes the routine change ping
+    # on Slack (email still gets it). Error/needs-login alerts (notify_run above) and
+    # action approvals are deliberately NOT muted — Slack stays the "needs you" channel.
+    slack_for_changes = slack if resolve.slack_enabled_for_task(settings, task) else None
     try:
-        notify.notify_result(settings, task, run, changes or [], deliverables or [], slack, email)
+        notify.notify_result(settings, task, run, changes or [], deliverables or [], slack_for_changes, email)
     except Exception:
         log.exception("failed to send change/deliverable notification for run=%s", run.run_id)
     # STATUS warnings also go to EMAIL (Slack got them via notify_run above) — same

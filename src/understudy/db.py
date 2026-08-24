@@ -334,6 +334,8 @@ _MIGRATIONS = [
      "ALTER TABLE tasks ADD COLUMN catalog_identity TEXT NOT NULL DEFAULT ''"),
     ("tasks", "agent_timeout_s",
      "ALTER TABLE tasks ADD COLUMN agent_timeout_s INTEGER"),   # NULL = inherit global
+    ("tasks", "slack_mode",
+     "ALTER TABLE tasks ADD COLUMN slack_mode TEXT NOT NULL DEFAULT 'inherit'"),  # inherit | never
     ("assets", "content_type",
      "ALTER TABLE assets ADD COLUMN content_type TEXT NOT NULL DEFAULT 'text/plain'"),
     ("assets", "blob",
@@ -414,6 +416,7 @@ def _row_to_task(r: sqlite3.Row) -> Task:
         max_self_edits_per_day=r["max_self_edits_per_day"],
         private_email_tag=(r["private_email_tag"] if "private_email_tag" in r.keys() else ""),
         email_mode=(r["email_mode"] if "email_mode" in r.keys() else "inherit"),
+        slack_mode=(r["slack_mode"] if "slack_mode" in r.keys() else "inherit"),
         allow_private_email=bool(r["allow_private_email"] if "allow_private_email" in r.keys() else 0),
         tracked_fields=([f for f in r["tracked_fields"].split(",") if f]
                         if "tracked_fields" in r.keys() and r["tracked_fields"] else []),
@@ -442,13 +445,13 @@ def upsert_task(db_path: Path, task: Task) -> int:
             cur.execute(
                 """INSERT INTO tasks(name, prompt, schedule, mode, capabilities,
                                      enabled, allow_self_edits, max_self_edits_per_day,
-                                     private_email_tag, email_mode, allow_private_email,
+                                     private_email_tag, email_mode, slack_mode, allow_private_email,
                                      tracked_fields, catalog, catalog_identity, agent_timeout_s,
                                      prompt_version, created_at, updated_at)
-                   VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)""",
+                   VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)""",
                 (task.name, task.prompt, task.schedule, task.mode.value, caps,
                  int(task.enabled), int(task.allow_self_edits), task.max_self_edits_per_day,
-                 task.private_email_tag, task.email_mode, int(task.allow_private_email),
+                 task.private_email_tag, task.email_mode, task.slack_mode, int(task.allow_private_email),
                  tracked, int(task.catalog), cat_identity, task.agent_timeout_s,
                  1, task.created_at, task.updated_at),
             )
@@ -472,12 +475,12 @@ def upsert_task(db_path: Path, task: Task) -> int:
         cur.execute(
             """UPDATE tasks SET prompt=?, schedule=?, mode=?, capabilities=?,
                                 enabled=?, allow_self_edits=?, max_self_edits_per_day=?,
-                                private_email_tag=?, email_mode=?, allow_private_email=?,
+                                private_email_tag=?, email_mode=?, slack_mode=?, allow_private_email=?,
                                 tracked_fields=?, catalog=?, catalog_identity=?, agent_timeout_s=?,
                                 prompt_version=?, updated_at=? WHERE id=?""",
             (task.prompt, task.schedule, task.mode.value, caps,
              int(task.enabled), int(task.allow_self_edits), task.max_self_edits_per_day,
-             task.private_email_tag, task.email_mode, int(task.allow_private_email),
+             task.private_email_tag, task.email_mode, task.slack_mode, int(task.allow_private_email),
              tracked, int(task.catalog), cat_identity, task.agent_timeout_s,
              version, now_utc(), task_id),
         )
