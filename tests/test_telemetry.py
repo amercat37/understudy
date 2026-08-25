@@ -66,3 +66,17 @@ def test_config_reads_otel_env(monkeypatch):
     s = Settings.load()
     assert s.otel_endpoint == "http://collector:4318"
     assert s.otel_service_name == "understudy-x"
+
+
+# --------------------------------------------------------------- resource identity
+def test_resource_carries_service_name_and_version(settings):
+    """The tracer's Resource must stamp both service.name and service.version (= the
+    package __version__), so telemetry is attributable to a release."""
+    from understudy import __version__
+    s = dataclasses.replace(settings, otel_endpoint="http://nonexistent-collector:4318",
+                            otel_service_name="understudy")
+    telemetry._init(s)
+    attrs = telemetry._PROVIDER.resource.attributes
+    assert attrs["service.name"] == "understudy"
+    assert attrs["service.version"] == __version__
+    assert __version__ != "0.0.0"   # real version, not the import-failure fallback

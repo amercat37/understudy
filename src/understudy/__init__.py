@@ -8,4 +8,4 @@ opt-in and deliberate.
 See docs/ARCHITECTURE.md for the map and docs/SECURITY.md for the safety model.
 """
 
-__version__ = "0.1.0"
+__version__ = "1.0.1"

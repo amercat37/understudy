@@ -49,8 +49,14 @@ def _init(settings: Any) -> None:
         log.warning("otel libraries unavailable; telemetry disabled: %s", exc)
         return
     try:
-        resource = Resource.create(
-            {"service.name": getattr(settings, "otel_service_name", "understudy") or "understudy"})
+        try:
+            from understudy import __version__ as _uv
+        except Exception:
+            _uv = "0.0.0"
+        resource = Resource.create({
+            "service.name": getattr(settings, "otel_service_name", "understudy") or "understudy",
+            "service.version": _uv,
+        })
         provider = TracerProvider(resource=resource)
         # OTLP over HTTP (:4318). Same transport Claude Code uses, so one endpoint
         # drives both. The HTTP exporter wants the full per-signal path.
