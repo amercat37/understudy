@@ -25,6 +25,11 @@ from .logging_setup import get_logger
 
 log = get_logger("browser_server")
 
+# Pinned (not @latest): npx resolves "@latest" against npm on EVERY launch, so the browser
+# tool could silently upgrade between runs. Keep in step with PLAYWRIGHT_MCP_VERSION in the
+# Dockerfile and the pin in .mcp.json — tests/test_version_pins.py enforces it.
+PLAYWRIGHT_MCP_PACKAGE = "@playwright/mcp@0.0.87"
+
 
 def _chromium_path() -> Optional[str]:
     hits = sorted(glob.glob("/ms-playwright/chromium-*/chrome-linux/chrome"))
@@ -57,7 +62,7 @@ class BrowserServer:
     def __enter__(self) -> "BrowserServer":
         s = self.settings
         chrome = _chromium_path()
-        argv = ["npx", "-y", "@playwright/mcp@latest",
+        argv = ["npx", "-y", PLAYWRIGHT_MCP_PACKAGE,
                 "--port", str(s.browser_mcp_port), "--host", "127.0.0.1", "--headless",
                 "--user-data-dir", str(s.profile_dir), "--viewport-size", "1280,900",
                 "--allowed-hosts", "*"]
