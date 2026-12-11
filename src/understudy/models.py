@@ -210,6 +210,10 @@ class Run:
     cost_usd: float = 0.0
     error: str = ""
     id: Optional[int] = None
+    # Token usage + main model from the agent result — telemetry only, NOT persisted
+    # (no DB column; a run loaded from the DB has these empty).
+    tokens: dict = field(default_factory=dict)
+    model: str = ""
 
 
 @dataclass

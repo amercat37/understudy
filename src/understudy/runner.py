@@ -179,6 +179,8 @@ def execute_run(
                                                summary="Carrying out approved action(s).")
             run.detail = result.raw
             run.cost_usd = result.cost_usd
+            run.tokens = dict(result.tokens)
+            run.model = result.model
             run.summary = result.summary
 
             # 3. Map the agent's OWN judgment (Model B) to a run status. The app does
@@ -758,6 +760,37 @@ def _prev_terminal_status(settings: Settings, task: Task, current_run_id: str):
     return None
 
 
+def _token_attributes(run: Run) -> dict:
+    """Span attributes for the run's token usage — empty when the agent reported none.
+
+    Emits our own ``run.tokens.*`` names plus the OpenInference names Phoenix reads
+    (``llm.token_count.*`` / ``llm.model_name``). The span is a whole agent run, not a
+    single LLM call, so it is tagged ``openinference.span.kind=AGENT``. In OpenInference
+    "prompt" counts ALL input tokens, cached ones included; the cache split rides
+    ``prompt_details``."""
+    t = run.tokens or {}
+    if not t:
+        return {}
+    inp, out = t.get("input", 0), t.get("output", 0)
+    cr, cw = t.get("cache_read", 0), t.get("cache_write", 0)
+    prompt = inp + cr + cw
+    attrs = {
+        "run.tokens.input": inp,
+        "run.tokens.output": out,
+        "run.tokens.cache_read": cr,
+        "run.tokens.cache_write": cw,
+        "openinference.span.kind": "AGENT",
+        "llm.token_count.prompt": prompt,
+        "llm.token_count.completion": out,
+        "llm.token_count.total": prompt + out,
+        "llm.token_count.prompt_details.cache_read": cr,
+        "llm.token_count.prompt_details.cache_write": cw,
+    }
+    if run.model:
+        attrs["llm.model_name"] = run.model
+    return attrs
+
+
 def _finish(settings: Settings, task: Task, run: Run, started: float,
             slack: SlackClient | None,
             changes: list | None = None,
@@ -787,6 +820,7 @@ def _finish(settings: Settings, task: Task, run: Run, started: float,
             "run.cost_usd": run.cost_usd,
             "run.new_findings": run.new_findings,
             "run.error": (run.error or "")[:200],
+            **_token_attributes(run),
         })
     # Apply this task's email policy: whether it emails at all (per-task inherit/
     # always/never over the global toggle). Run notifications go to the plain base

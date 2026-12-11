@@ -3,7 +3,8 @@
 Fully inert unless ``settings.otel_endpoint`` is set. Import- and runtime-safe: if
 the OTel libraries aren't installed or the endpoint is empty, every hook is a no-op,
 so telemetry can never affect a run. Spans carry ONLY structural metadata (task name,
-status, timings, cost, token counts, outcome) — never prompt/JD/résumé content — and
+status, timings, cost, outcome, and — when the CLI reports them — token counts and the
+main model name) — never prompt/JD/résumé content — and
 the collector redacts long/sensitive values as a second line of defense.
 """
 from __future__ import annotations

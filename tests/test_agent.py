@@ -499,3 +499,72 @@ def test_default_run_cli_group_kills_whole_tree_on_timeout(tmp_path):
     gc = int(pidfile.read_text().strip())
     with pytest.raises(ProcessLookupError):
         os.kill(gc, 0)               # grandchild is dead, not orphaned to PID 1
+
+
+# --- token usage (telemetry only) ------------------------------------------------
+import pytest  # noqa: E402
+from understudy.agent import parse_result, parse_usage  # noqa: E402
+
+_MODEL_USAGE = {
+    "helper-model": {"inputTokens": 900, "outputTokens": 10, "cacheReadInputTokens": 0,
+                     "cacheCreationInputTokens": 0, "costUSD": 0.001},
+    "main-model": {"inputTokens": 2, "outputTokens": 400, "cacheReadInputTokens": 24000,
+                   "cacheCreationInputTokens": 8000, "costUSD": 0.04},
+}
+
+
+def test_parse_usage_sums_model_usage_and_picks_main_model():
+    """modelUsage covers helper-model calls too (the top-level usage block does not),
+    so it wins; the main model is the one with the highest cost."""
+    tokens, model = parse_usage({"modelUsage": _MODEL_USAGE,
+                                 "usage": {"input_tokens": 2, "output_tokens": 400}})
+    assert tokens == {"input": 902, "output": 410, "cache_read": 24000, "cache_write": 8000}
+    assert model == "main-model"
+
+
+def test_parse_usage_falls_back_to_usage_block():
+    tokens, model = parse_usage({"usage": {"input_tokens": 5, "output_tokens": 7,
+                                           "cache_read_input_tokens": 11,
+                                           "cache_creation_input_tokens": 13}})
+    assert tokens == {"input": 5, "output": 7, "cache_read": 11, "cache_write": 13}
+    assert model == ""
+
+
+@pytest.mark.parametrize("outer", [
+    None, "x", {}, {"usage": None}, {"modelUsage": {}}, {"modelUsage": "bad"},
+])
+def test_parse_usage_absent_or_malformed_is_empty(outer):
+    assert parse_usage(outer) == ({}, "")
+
+
+def test_parse_usage_tolerates_bad_values():
+    tokens, _ = parse_usage({"modelUsage": {"m": {"inputTokens": "nope", "outputTokens": None,
+                                                  "cacheReadInputTokens": -5, "costUSD": "x"},
+                                            "junk": 3}})
+    assert tokens == {"input": 0, "output": 0, "cache_read": 0, "cache_write": 0}
+
+
+def test_parse_result_carries_tokens():
+    inner = '{"outcome":"no_change","summary":"nothing new"}'
+    out = json.dumps({"result": inner, "total_cost_usd": 0.05, "modelUsage": _MODEL_USAGE})
+    res = parse_result(0, out, "")
+    assert res.status == "no_change"
+    assert res.tokens["output"] == 410 and res.model == "main-model"
+
+
+def test_parse_result_without_usage_has_no_tokens():
+    """Older CLI / no usage in the wrapper -> tokens empty, run unaffected."""
+    res = parse_result(0, _wrapped('{"outcome":"no_change","summary":"x"}'), "")
+    assert res.status == "no_change" and res.tokens == {} and res.model == ""
+
+
+def test_finish_log_includes_tokens_when_reported(settings, sample_task, caplog):
+    def fake_cli(argv, env, timeout):
+        inner = '{"outcome":"no_change","summary":"nothing new"}'
+        return 0, json.dumps({"result": inner, "total_cost_usd": 0.05,
+                              "modelUsage": _MODEL_USAGE}), ""
+
+    with caplog.at_level("INFO", logger="understudy.agent"):
+        run_agent(settings, sample_task, {}, run_cli=fake_cli)
+    finished = [r.getMessage() for r in caplog.records if "agent finished" in r.getMessage()]
+    assert "tokens=in:902 out:410 cache_read:24000 cache_write:8000" in finished[-1]

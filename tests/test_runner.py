@@ -274,3 +274,44 @@ def test_forget_login_clears_cookies_and_health(settings):
     assert runner.forget_login(settings, "ebay.com") == 2
     assert sessions.login_domains(settings.profile_dir) == {"other.com"}
     assert db.list_sessions(settings.db_path) == []
+
+
+# --- token usage on the run span (telemetry only) ----------------------------------
+def _capture_span(monkeypatch):
+    from understudy import telemetry
+    seen = []
+    monkeypatch.setattr(telemetry, "emit_run",
+                        lambda settings, *, name, start_monotonic, attributes: seen.append(attributes))
+    return seen
+
+
+def test_run_span_carries_token_counts(settings, synced_task, monkeypatch):
+    seen = _capture_span(monkeypatch)
+    usage = {"main-model": {"inputTokens": 10, "outputTokens": 20, "cacheReadInputTokens": 300,
+                            "cacheCreationInputTokens": 40, "costUSD": 0.01}}
+
+    def cli(argv, env, timeout):
+        return 0, json.dumps({"result": '{"outcome":"no_change","summary":"x"}',
+                              "total_cost_usd": 0.01, "modelUsage": usage}), ""
+
+    run = run_task(settings, synced_task, run_cli=cli)
+    assert run.status == RunStatus.NO_CHANGE
+    a = seen[-1]
+    assert (a["run.tokens.input"], a["run.tokens.output"]) == (10, 20)
+    assert (a["run.tokens.cache_read"], a["run.tokens.cache_write"]) == (300, 40)
+    assert a["llm.token_count.prompt"] == 350          # input + cache read + cache write
+    assert a["llm.token_count.completion"] == 20
+    assert a["llm.token_count.total"] == 370
+    assert a["llm.model_name"] == "main-model"
+    assert a["openinference.span.kind"] == "AGENT"
+    # telemetry only: nothing new is persisted
+    stored = db.recent_runs(settings.db_path, limit=1)[0]
+    assert stored.tokens == {} and stored.model == ""
+
+
+def test_run_span_without_usage_has_no_token_attributes(settings, synced_task, monkeypatch):
+    seen = _capture_span(monkeypatch)
+    run_task(settings, synced_task, run_cli=_cli_with('{"outcome":"no_change","summary":"x"}'))
+    a = seen[-1]
+    assert a["run.status"] == "no_change"
+    assert not any(k.startswith(("run.tokens.", "llm.", "openinference.")) for k in a)

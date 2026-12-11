@@ -78,6 +78,12 @@ class AgentResult:
     # state is "authenticated" | "needs_login". Drives per-domain session health so a
     # multi-site task can mark each login independently. Empty when none reported.
     logins: list = field(default_factory=list)
+    # Token usage for this run, summed across every model the CLI used (the main model
+    # plus any helper calls), from its JSON wrapper: keys input / output / cache_read /
+    # cache_write. Empty when the CLI reported none (timeout, non-JSON output, older CLI).
+    # Telemetry only — never persisted, never affects the run.
+    tokens: dict = field(default_factory=dict)
+    model: str = ""        # the model that did most of the work (highest cost), if known
     # Write actions the agent WANTS to take but must not perform unattended (the
     # confirm-before-irreversible flow). On a plan run the agent has no write tools, so
     # it describes each intended action here instead of doing it; the app stores them
@@ -269,6 +275,54 @@ def _parse_agent_json(result_text: str) -> Optional[dict]:
     return best
 
 
+_USAGE_KEYS = (  # our name, modelUsage (camelCase) name, usage (snake_case) name
+    ("input", "inputTokens", "input_tokens"),
+    ("output", "outputTokens", "output_tokens"),
+    ("cache_read", "cacheReadInputTokens", "cache_read_input_tokens"),
+    ("cache_write", "cacheCreationInputTokens", "cache_creation_input_tokens"),
+)
+
+
+def _int(v) -> int:
+    try:
+        return max(0, int(v or 0))
+    except (TypeError, ValueError):
+        return 0
+
+
+def parse_usage(outer) -> tuple[dict, str]:
+    """Token counts + main model from the CLI's JSON wrapper. Pure; never raises.
+
+    Prefers ``modelUsage`` (per-model totals that include helper-model calls and match
+    ``total_cost_usd``); falls back to the top-level ``usage`` block. Returns ({}, "")
+    when neither is usable."""
+    try:
+        if not isinstance(outer, dict):
+            return {}, ""
+        mu = outer.get("modelUsage")
+        if isinstance(mu, dict) and mu:
+            tokens = {k: 0 for k, _, _ in _USAGE_KEYS}
+            model, best = "", -1.0
+            for name, m in mu.items():
+                if not isinstance(m, dict):
+                    continue
+                for k, camel, _ in _USAGE_KEYS:
+                    tokens[k] += _int(m.get(camel))
+                try:
+                    c = float(m.get("costUSD") or 0)
+                except (TypeError, ValueError):
+                    c = 0.0
+                if c > best:
+                    model, best = str(name), c
+            return tokens, model
+        u = outer.get("usage")
+        if isinstance(u, dict) and u:
+            return {k: _int(u.get(snake)) for k, _, snake in _USAGE_KEYS}, ""
+    except Exception:  # pragma: no cover - defensive; usage is best-effort
+        pass
+    return {}, ""
+
+
 def parse_result(returncode: int, stdout: str, stderr: str) -> AgentResult:
     """Turn raw CLI output into an `AgentResult`. Pure and fully testable."""
     if returncode != 0 and not stdout.strip():
@@ -278,11 +332,14 @@ def parse_result(returncode: int, stdout: str, stderr: str) -> AgentResult:
     # Claude Code --output-format json wraps the answer: {"result": "...", "total_cost_usd": ...}
     result_text = stdout
     cost = 0.0
+    tokens: dict = {}
+    model = ""
     try:
         outer = json.loads(stdout)
         if isinstance(outer, dict) and "result" in outer:
             result_text = str(outer.get("result", ""))
             cost = float(outer.get("total_cost_usd", 0) or 0)
+            tokens, model = parse_usage(outer)
     except json.JSONDecodeError:
         pass  # not JSON-wrapped; treat stdout as the raw transcript
 
@@ -296,6 +353,8 @@ def parse_result(returncode: int, stdout: str, stderr: str) -> AgentResult:
             raw=result_text,
             cost_usd=cost,
             error="agent did not return the expected JSON result object",
+            tokens=tokens,
+            model=model,
         )
 
     # `outcome` is the Model-B field; fall back to legacy `status` for tolerance.
@@ -421,6 +480,8 @@ def parse_result(returncode: int, stdout: str, stderr: str) -> AgentResult:
         changes=changes,
         raw=result_text,
         cost_usd=cost,
+        tokens=tokens,
+        model=model,
         note=str(payload.get("note", "")).strip(),
         proposal_prompt=str(prop.get("prompt", "")).strip(),
         proposal_reason=str(prop.get("reason", "")).strip(),
@@ -487,10 +548,14 @@ def run_agent(settings: Settings, task: Task, env: dict, run_cli: RunCli = _defa
         reason = (result.note or result.error or result.summary).strip()
         if reason:
             detail = " detail=%r" % reason[:200]
-    log.info("agent finished task=%s status=%s changes=%d state=%s produced=%d cost=$%.4f%s",
+    t = result.tokens
+    tok = (" tokens=in:%d out:%d cache_read:%d cache_write:%d" % (
+        t.get("input", 0), t.get("output", 0), t.get("cache_read", 0), t.get("cache_write", 0))
+        if t else "")
+    log.info("agent finished task=%s status=%s changes=%d state=%s produced=%d cost=$%.4f%s%s",
              task.name, result.status, len(result.changes),
              "-" if result.state is None else len(result.state), len(produced),
-             result.cost_usd, detail)
+             result.cost_usd, tok, detail)
     return result
 
 
