@@ -11,11 +11,17 @@ and local runs, which is safe even in read-only mode.
 """
 from __future__ import annotations
 
+import shutil
+
 from .config import Settings
 from . import db
+from .logging_setup import get_logger
 from .models import PendingActionStatus
 from .runner import run_task, create_pending_run, execute_run
+from .runlock import RunLockBusy, run_lock
 from .slack import make_slack
+
+log = get_logger("control")
 
 
 def list_tasks(settings: Settings) -> list[dict]:
@@ -62,10 +68,49 @@ def pause_all(settings: Settings) -> list[str]:
     return names
 
 
+def _remove_task_folder(settings: Settings, task_id) -> bool:
+    """Remove a deleted task's working folder (``tasks_dir/<id>/``: its generated files).
+
+    Guarded so it can only ever remove that one folder: the id must be a positive
+    int, the folder must sit directly inside ``tasks_dir``, and a symlink is never
+    followed. Best-effort — a failure is logged, never raised (the task row is
+    already gone, so a leftover folder is just clutter). Returns True if removed."""
+    if not isinstance(task_id, int) or isinstance(task_id, bool) or task_id <= 0:
+        return False
+    base = settings.tasks_dir
+    folder = base / str(task_id)
+    try:
+        if folder.is_symlink() or not folder.is_dir():
+            return False
+        if folder.resolve().parent != base.resolve():
+            return False
+        shutil.rmtree(folder)
+        return True
+    except OSError as exc:
+        log.warning("could not remove folder for deleted task id=%s: %s", task_id, exc)
+        return False
+
+
 def delete(settings: Settings, name: str) -> dict:
-    if not db.get_task(settings.db_path, name):
+    """Delete a task: its DB rows (runs, deliverables, catalog… cascade) AND its
+    working folder. The one implementation behind the dashboard, MCP and CLI.
+
+    Refused while any run is in progress: holding the cross-process run lock for the
+    (instant) delete means a run can't be mid-flight in the folder we remove, and a
+    run can't start halfway through. Uses the lock rather than 'running' rows in the
+    DB, which go stale if the process is ever killed mid-run."""
+    task = db.get_task(settings.db_path, name)
+    if not task:
         return {"ok": False, "error": f"no such task {name!r}"}
-    db.delete_task(settings.db_path, name)
+    try:
+        with run_lock(settings, blocking=False):
+            db.delete_task(settings.db_path, name)
+            removed = _remove_task_folder(settings, task.id)
+    except RunLockBusy:
+        return {"ok": False, "busy": True,
+                "error": "a run is in progress — try deleting again when it finishes"}
+    log.info("task %s deleted (id=%s, folder %s)", name, task.id,
+             "removed" if removed else "absent")
     return {"ok": True, "name": name, "deleted": True}
 
 

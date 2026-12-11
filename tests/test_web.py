@@ -281,6 +281,23 @@ def test_delete_task(client, settings):
     assert db.get_task(settings.db_path, "ebay-messages") is None
 
 
+def test_delete_task_removes_its_folder(client, settings):
+    tid = db.get_task(settings.db_path, "ebay-messages").id
+    out = settings.tasks_dir / str(tid) / "out"
+    out.mkdir(parents=True)
+    (out / "file.txt").write_text("x")
+    client.post("/task/ebay-messages/delete")
+    assert not (settings.tasks_dir / str(tid)).exists()
+
+
+def test_delete_task_refused_while_a_run_is_in_progress(client, settings):
+    from understudy.runlock import run_lock
+    with run_lock(settings):
+        r = client.post("/task/ebay-messages/delete", follow_redirects=True)
+    assert db.get_task(settings.db_path, "ebay-messages") is not None
+    assert b"in progress" in r.data
+
+
 # --- settings -----------------------------------------------------------
 def test_set_safety_mode(client, settings):
     client.post("/settings/safety", data={"safety_mode": "read_write"})
