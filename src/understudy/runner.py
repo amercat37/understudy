@@ -18,6 +18,8 @@ import mimetypes
 import os
 import time
 import uuid
+from datetime import datetime, timezone
+from zoneinfo import ZoneInfo, ZoneInfoNotFoundError
 
 from . import agent as agent_mod
 from . import appconfig, catalog, db, ledger, mcp_runtime, notify, render, resolve, sessions, telemetry
@@ -170,7 +172,10 @@ def execute_run(
                 # Cookie sealing (phase 2a): when on, bring up the separate-uid browser SSE
                 # server for the run; off → nullcontext, the agent spawns Playwright itself.
                 with _browser_ctx(settings):
-                    result = agent_mod.run_agent(settings, task, env, run_cli=run_cli, extra_context=extra,
+                    # Stamp the local time HERE (after the lock wait, right before the agent
+                    # starts) so a run that queued behind another still gets an accurate clock.
+                    result = agent_mod.run_agent(settings, task, env, run_cli=run_cli,
+                                                 extra_context=_time_context(settings) + extra,
                                                  mcp_config_path=mcp_path, extra_allowed_tools=mcp_grants,
                                                  execute=grant_writes,
                                                  stage_files=stage_files, collect_outputs=docs_cap)
@@ -514,6 +519,29 @@ def _asset_context(settings: Settings, task: Task) -> str:
         log.warning("task=%s inlines %d chars of asset context every run (bound: %s) — "
                     "consider trimming the asset", task.name, len(context), ", ".join(names))
     return context
+
+
+def _time_context(settings: Settings, now: datetime | None = None) -> str:
+    """Tell the agent the current LOCAL date and time. The agent's own sense of "today"
+    comes from the container clock, which is UTC and carries no hour — so an evening
+    run in a zone behind UTC would believe it is already tomorrow, and no task could
+    tell a 4 pm run from a 6 pm one. Uses the same zone the scheduler fires crons in
+    (``settings.timezone``); an unknown zone falls back to UTC rather than failing the run."""
+    try:
+        tz = ZoneInfo(settings.timezone)
+        zone_name = settings.timezone
+    except (ZoneInfoNotFoundError, ValueError):
+        log.warning("unknown timezone %r — giving the agent UTC time", settings.timezone)
+        tz, zone_name = timezone.utc, "UTC"
+    local = (now or datetime.now(timezone.utc)).astimezone(tz)
+    offset = local.strftime("%z")
+    offset = f"{offset[:3]}:{offset[3:]}" if offset else "+00:00"
+    return (
+        f"CURRENT TIME: {local.strftime('%A %Y-%m-%d %H:%M')} {local.tzname()} "
+        f"({zone_name}, UTC{offset}; ISO {local.strftime('%Y-%m-%dT%H:%M')}{offset}). "
+        "This is the authoritative local date and time of this run — use it, not any "
+        "other date you may see, for today, tonight, the day of the week and the time of day.\n"
+    )
 
 
 def _memory_context(settings: Settings, task: Task) -> str:
