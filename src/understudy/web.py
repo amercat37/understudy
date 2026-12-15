@@ -22,7 +22,7 @@ import re
 from flask import (Flask, Response, abort, flash, jsonify, redirect, render_template,
                    request, session, url_for)
 
-from . import appconfig, db, mcp_runtime, notify, prompt_suggest, resolve, safety, sessions, webauth, websecurity
+from . import appconfig, control, db, mcp_runtime, notify, prompt_suggest, resolve, safety, sessions, webauth, websecurity
 from .config import Settings
 from .logging_setup import get_logger
 from .models import McpServer, PendingActionStatus, ProposalStatus, Task, TaskMode
@@ -346,7 +346,10 @@ def create_app(settings: Settings) -> Flask:
     def delete_task(name):
         if not db.get_task(settings.db_path, name):
             abort(404)
-        db.delete_task(settings.db_path, name)
+        result = control.delete(settings, name)   # rows + the task's folder, run-lock guarded
+        if not result["ok"]:
+            flash(f"Task {name!r} not deleted: {result['error']}.", "error")
+            return redirect(url_for("task_detail", name=name))
         log.info("task %s deleted via dashboard", name)
         flash(f"Task {name!r} deleted.", "ok")
         return redirect(url_for("index"))
