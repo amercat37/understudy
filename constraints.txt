@@ -1,0 +1,48 @@
+# Exact versions for the Docker image build — the set that was tested together.
+# requirements.txt keeps compatible RANGES (for anyone installing from source); this
+# file pins what the image actually installs, so every rebuild is reproducible.
+#
+# To upgrade: on a branch, bump the version(s) here (or regenerate from a fresh build
+# with `pip freeze`), rebuild, run the tests + a live run, then merge.
+APScheduler==3.11.3
+blinker==1.9.0
+certifi==2026.11.20
+cffi==2.1.1
+charset-normalizer==3.5.3
+click==8.5.1
+cryptography==45.0.7
+defusedxml==0.7.1
+et_xmlfile==2.0.0
+Flask==3.1.3
+fonttools==4.65.0
+fpdf2==2.8.9
+googleapis-common-protos==1.76.0
+idna==3.22
+itsdangerous==2.2.0
+Jinja2==3.1.6
+lxml==6.2.1
+Markdown==3.10.3
+MarkupSafe==3.0.4
+openpyxl==3.1.5
+opentelemetry-api==1.46.1
+opentelemetry-exporter-http-transport==0.67b1
+opentelemetry-exporter-otlp-common==0.67b1
+opentelemetry-exporter-otlp-proto-common==1.46.1
+opentelemetry-exporter-otlp-proto-http==1.46.1
+opentelemetry-proto==1.46.1
+opentelemetry-sdk==1.46.1
+opentelemetry-semantic-conventions==0.67b1
+pillow==12.3.0
+protobuf==7.37.0
+pycparser==3.11
+pypdf==7.3.1
+python-docx==1.2.0
+python-dotenv==1.2.4
+python-pptx==1.0.2
+requests==2.34.2
+slack_sdk==3.51.0
+typing_extensions==4.16.0
+tzlocal==5.4.5
+urllib3==2.8.0
+Werkzeug==3.1.9
+xlsxwriter==3.3.5
